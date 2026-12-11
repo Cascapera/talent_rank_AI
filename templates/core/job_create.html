@@ -108,6 +108,13 @@
         </div>
 
         <div class="field full">
+          <label for="{{ form.recruiter_url.id_for_label }}">{{ form.recruiter_url.label }}</label>
+          {{ form.recruiter_url }}
+          {{ form.recruiter_url.errors }}
+          <div class="hint">Opcional. A IA abre esta busca quando você escolhe buscar pelo Recruiter.</div>
+        </div>
+
+        <div class="field full">
           <label for="{{ form.notes.id_for_label }}">Observações internas</label>
           {{ form.notes }}
           {{ form.notes.errors }}

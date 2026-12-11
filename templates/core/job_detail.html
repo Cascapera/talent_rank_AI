@@ -259,6 +259,9 @@
     <h2>Busca booleana</h2>
     <div class="card">
       <p id="booleanSearchText" style="margin-bottom:8px;">{{ job.boolean_search|default:"Nenhuma busca definida." }}</p>
+      {% if job.recruiter_url %}
+        <p style="margin-bottom:8px;"><a href="{{ job.recruiter_url }}" target="_blank" rel="noopener noreferrer">Abrir busca salva no LinkedIn Recruiter</a></p>
+      {% endif %}
       <div class="actions">
         <a class="btn" href="{% url 'job_edit' job.id %}">Editar busca</a>
         <button class="btn primary" id="generateBooleanBtn" data-url="{% url 'generate_boolean_search' job.id %}" type="button">Criar busca</button>
