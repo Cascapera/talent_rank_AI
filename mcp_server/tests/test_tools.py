@@ -469,3 +469,62 @@ def test_so_banco_sem_vaga_e_candidato_novo_precisa_de_nome(user):
     assert "vaga" not in _registrar(user, linkedin_url="https://www.linkedin.com/in/x", nome="X")
     with pytest.raises(ToolError):
         _registrar(user, linkedin_url="https://www.linkedin.com/in/y")
+
+
+# --- atualizar_candidato_na_vaga --------------------------------------------------
+
+
+@pytest.fixture
+def vinculo(user):
+    from core.models import Candidate, CandidateJob
+
+    c = Candidate.objects.create(
+        user=user, name="Ana", linkedin_url="https://www.linkedin.com/in/ana"
+    )
+    vaga = Job.objects.create(user=user, title="Dev")
+    return CandidateJob.objects.create(job=vaga, candidate=c, adherence_score=70)
+
+
+def _atualizar(user, vinculo, **args):
+    return call(
+        user,
+        "atualizar_candidato_na_vaga",
+        vaga_id=vinculo.job_id,
+        candidato_id=vinculo.candidate_id,
+        **args,
+    )
+
+
+def test_muda_so_o_que_veio(user, vinculo):
+    r = _atualizar(user, vinculo, etapa="ENTREVISTA")
+    vinculo.refresh_from_db()
+    assert r["campos_alterados"] == ["etapa"]
+    assert (vinculo.pipeline_status, vinculo.adherence_score) == ("ENTREVISTA", 70)
+
+
+def test_candidato_pronto_carimba_a_data(user, vinculo):
+    r = _atualizar(user, vinculo, etapa="CANDIDATO_PRONTO")
+    assert r["pronto_em"] is not None
+
+
+def test_parecer_com_tipo(user, vinculo):
+    _atualizar(user, vinculo, parecer="Candidata sólida.", tipo_parecer="RESUMIDO")
+    vinculo.refresh_from_db()
+    assert (vinculo.parecer, vinculo.parecer_type) == ("Candidata sólida.", "RESUMIDO")
+
+
+def test_candidato_fora_da_vaga_ou_nada_para_mudar(user, vinculo):
+    from mcp_server.tools import ToolError
+
+    with pytest.raises(ToolError, match="registrar_candidato"):
+        call(
+            user,
+            "atualizar_candidato_na_vaga",
+            vaga_id=vinculo.job_id,
+            candidato_id=vinculo.candidate_id + 99,
+            etapa="ENTREVISTA",
+        )
+    with pytest.raises(ToolError, match="Nada para mudar"):
+        _atualizar(user, vinculo)
+    with pytest.raises(ToolError):
+        _atualizar(user, vinculo, nota=101)

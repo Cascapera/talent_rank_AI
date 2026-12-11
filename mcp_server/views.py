@@ -63,7 +63,9 @@ tecnologia: Trainee 0-1 ano, Junior 1-2, Pleno 2-5, Senior 5-8, Especialista 8+.
 Justificativa: uma frase curta (até ~150 caracteres) com os pontos de aderência.
 
 Depois do cadastro quem conduz é a recrutadora: mude etapa, nota ou parecer \
-(atualizar_candidato_na_vaga) só quando ela pedir. Parecer: tom profissional, sem gerúndio.\
+(atualizar_candidato_na_vaga) só quando ela pedir, mostrando antes o antes e depois e \
+gravando só com a confirmação. Parecer: tom profissional, sem gerúndio; mostre o texto \
+inteiro e grave só depois que ela aprovar.\
 """
 
 

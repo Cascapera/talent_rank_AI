@@ -839,7 +839,10 @@ def registrar_candidato(ctx: Context, args: dict) -> dict:
     "atualizar_candidato_na_vaga",
     "Atualizar candidato na vaga",
     "Muda o que é do candidato naquela vaga: etapa do funil, nota, justificativa ou "
-    'parecer. Só os campos enviados mudam; etapa "" tira o candidato de qualquer etapa.',
+    'parecer. Só os campos enviados mudam; etapa "" tira o candidato de qualquer etapa. '
+    "ANTES de chamar, mostre à recrutadora o antes e depois (ex.: 'Etapa: Primeiro contato "
+    "→ Entrevista') e só chame quando ela confirmar. Parecer: escreva, mostre o texto "
+    "inteiro e grave só depois que ela aprovar (ajuste o que ela pedir antes).",
     {
         "vaga_id": VAGA_ID,
         "candidato_id": CANDIDATO_ID,
