@@ -389,3 +389,34 @@ def test_pagina_conectar_ia_traz_o_manual_das_ferramentas(client_logged):
     assert "Como usar as ferramentas" in html
     assert html.count("<details>") == 9
     assert "Busque candidatos para a vaga Nº 12" in html
+
+
+def test_initialize_com_cabecalho_de_versao_nova_negocia_em_vez_de_recusar(client, tokens):
+    _, dados = tokens
+    auth = {"HTTP_AUTHORIZATION": f"Bearer {dados['access_token']}"}
+    resp = client.post(
+        "/mcp",
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2099-01-01", "capabilities": {}},
+            }
+        ),
+        content_type="application/json",
+        HTTP_MCP_PROTOCOL_VERSION="2099-01-01",
+        **auth,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["result"]["protocolVersion"] == "2025-11-25"
+
+    # depois de negociada, versão desconhecida no cabeçalho continua sendo recusada
+    resp = client.post(
+        "/mcp",
+        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+        content_type="application/json",
+        HTTP_MCP_PROTOCOL_VERSION="2099-01-01",
+        **auth,
+    )
+    assert resp.status_code == 400

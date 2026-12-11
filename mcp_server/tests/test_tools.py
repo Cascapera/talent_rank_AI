@@ -528,3 +528,38 @@ def test_candidato_fora_da_vaga_ou_nada_para_mudar(user, vinculo):
         _atualizar(user, vinculo)
     with pytest.raises(ToolError):
         _atualizar(user, vinculo, nota=101)
+
+
+# --- busca salva no LinkedIn Recruiter ----------------------------------------------
+
+
+def test_salvar_e_apagar_link_do_recruiter(user):
+    job = Job.objects.create(user=user, title="Dev")
+    link = "https://www.linkedin.com/talent/hire/123/discover/recruiterSearch?searchContextId=abc"
+    r = call(user, "atualizar_vaga", vaga_id=job.id, busca_recruiter_url=link)
+    assert r["busca_recruiter_url"] == link
+    assert call(user, "ver_vaga", vaga_id=job.id)["busca_recruiter_url"] == link
+    call(user, "atualizar_vaga", vaga_id=job.id, busca_recruiter_url="")
+    assert Job.objects.get(id=job.id).recruiter_url == ""
+
+
+def test_link_do_recruiter_so_do_linkedin(user):
+    from mcp_server.tools import ToolError
+
+    job = Job.objects.create(user=user, title="Dev")
+    for ruim in (
+        "https://evil.com/linkedin.com",
+        "http://www.linkedin.com/talent/x",
+        "javascript:alert(1)",
+        "https://linkedin.com.evil.com/x",
+    ):
+        with pytest.raises(ToolError):
+            call(user, "atualizar_vaga", vaga_id=job.id, busca_recruiter_url=ruim)
+    assert Job.objects.get(id=job.id).recruiter_url == ""
+
+
+def test_instrucoes_perguntam_recruiter_ou_linkedin_normal():
+    from mcp_server.views import INSTRUCTIONS
+
+    assert "LinkedIn Recruiter ou pelo LinkedIn normal" in INSTRUCTIONS
+    assert "busca_recruiter_url" in INSTRUCTIONS

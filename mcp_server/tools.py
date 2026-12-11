@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
+from urllib.parse import urlsplit
 
 from django.db import connection
 from django.db.models import Count, F, Q
@@ -212,6 +213,7 @@ def _job_full(ctx: Context, job: Job) -> dict:
         "desejaveis": job.nice_to_have,
         "indesejaveis": job.undesirable,
         "busca_booleana": job.boolean_search,
+        "busca_recruiter_url": job.recruiter_url,
         "resumo": resumo,
         "total_candidatos": sum(por_status.values()),
         "candidatos_por_etapa": {
@@ -278,6 +280,7 @@ JOB_FIELDS = {
     "desejaveis": "nice_to_have",
     "indesejaveis": "undesirable",
     "busca_booleana": "boolean_search",
+    "busca_recruiter_url": "recruiter_url",
     "observacoes": "notes",
     "status": "status",
 }
@@ -310,6 +313,11 @@ JOB_PROPERTIES = {
     "desejaveis": _lista("Diferenciais (nice to have)."),
     "indesejaveis": _lista("O que desqualifica."),
     "busca_booleana": _texto("String de busca booleana do LinkedIn para esta vaga."),
+    "busca_recruiter_url": _texto(
+        "Link da busca ou do projeto salvo no LinkedIn Recruiter para esta vaga "
+        '(linkedin.com). "" apaga.',
+        _job_max("recruiter_url"),
+    ),
     "observacoes": _texto("Anotações livres da recrutadora."),
     "status": {
         "type": "string",
@@ -317,6 +325,12 @@ JOB_PROPERTIES = {
         "description": f"Etapa da vaga: {_STATUS_VAGA_TXT}. CLOSED encerra a vaga.",
     },
 }
+
+
+def _is_linkedin_url(url: str) -> bool:
+    partes = urlsplit(url)
+    host = (partes.hostname or "").lower()
+    return partes.scheme == "https" and (host == "linkedin.com" or host.endswith(".linkedin.com"))
 
 
 def _apply_job_fields(job: Job, args: dict) -> list[str]:
@@ -337,6 +351,13 @@ def _apply_job_fields(job: Job, args: dict) -> list[str]:
                     raise ToolError("prazo deve estar no formato AAAA-MM-DD.")
         elif arg in ("salario_min", "salario_max"):
             valor = None if valor in (None, "") else int(valor)
+        elif arg == "busca_recruiter_url":
+            valor = _as_text(valor).strip()
+            if valor and not _is_linkedin_url(valor):
+                raise ToolError("busca_recruiter_url deve ser um link https do linkedin.com.")
+            limite = _job_max(campo)
+            if len(valor) > limite:
+                raise ToolError(f"{arg} passa de {limite} caracteres.")
         elif arg == "status":
             if valor not in JOB_STATUS:
                 raise ToolError(f"status inválido. Use um destes: {_STATUS_VAGA_TXT}.")

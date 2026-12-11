@@ -41,7 +41,15 @@ quando ela confirmar.
 A vaga é identificada pelo NÚMERO que aparece no site ("Nº 12"). Quando a recrutadora \
 pedir para buscar candidatos para uma vaga:
 1. ver_vaga com o número: leia obrigatórios, desejáveis, indesejáveis, senioridade e a \
-busca booleana salva. Sem busca salva, monte uma e salve com atualizar_vaga.
+busca booleana salva. Sem busca salva, monte uma e salve com atualizar_vaga. Antes de \
+buscar, pergunte: "Vamos buscar pelo LinkedIn Recruiter ou pelo LinkedIn normal?". \
+Recruiter: abra a busca_recruiter_url da vaga, se houver; senão, monte a busca no \
+Recruiter preenchendo os filtros com os dados da vaga (cargo, localização, skills, anos \
+de experiência, idioma) e a busca booleana nas palavras-chave; percorra a lista de \
+resultados e, ao final, ofereça salvar o link da busca na vaga (atualizar_vaga, \
+busca_recruiter_url). LinkedIn normal: use a busca de pessoas do \
+LinkedIn com a busca booleana. Em qualquer um, quem faz login é a recrutadora; nunca \
+peça senha.
 2. Antes de ir ao LinkedIn, buscar_candidatos (com excluir_vaga_id) mostra quem do banco \
 já serve. Mostre esses com a nota que daria e pergunte "posso vincular à vaga?"; vincule \
 (registrar_candidato) só os que ela aprovar. Quem vem do LinkedIn é cadastrado direto.
@@ -197,6 +205,10 @@ def _handle(message, token, request):
 
 
 @csrf_exempt
+def _is_initialize(corpo) -> bool:
+    return isinstance(corpo, dict) and corpo.get("method") == "initialize"
+
+
 @cors
 def mcp(request):
     if request.method != "POST":
@@ -208,16 +220,19 @@ def mcp(request):
     if token is None:
         return unauthorized(request, motivo)
 
-    versao = request.META.get("HTTP_MCP_PROTOCOL_VERSION")
-    if versao and versao not in SUPPORTED_VERSIONS:
-        return JsonResponse(
-            _error(None, -32600, f"MCP-Protocol-Version não suportada: {versao}"), status=400
-        )
-
     try:
         corpo = json.loads(request.body)
     except (ValueError, UnicodeDecodeError):
         return JsonResponse(_error(None, -32700, "JSON inválido."), status=400)
+
+    # No `initialize` a versão se negocia pelo corpo: o Claude abre a sessão já com o
+    # cabeçalho de uma versão mais nova que as nossas, e recusar ali custava uma volta
+    # a mais por conversa. Nas demais mensagens a versão já foi combinada.
+    versao = request.META.get("HTTP_MCP_PROTOCOL_VERSION")
+    if versao and versao not in SUPPORTED_VERSIONS and not _is_initialize(corpo):
+        return JsonResponse(
+            _error(None, -32600, f"MCP-Protocol-Version não suportada: {versao}"), status=400
+        )
 
     if isinstance(corpo, list):  # lote, do transporte de 2025-03-26
         respostas = [r for r in (_handle(m, token, request) for m in corpo) if r is not None]
