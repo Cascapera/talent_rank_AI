@@ -1,0 +1,803 @@
+"""As ferramentas que a LLM da recrutadora (Claude ou ChatGPT) usa no TalentRank.
+
+Tudo é escopado pelo dono do token: a LLM só vê e muda as vagas da própria recrutadora,
+e os candidatos que ela enxergaria na tela. Nenhuma ferramenta apaga nada: encerrar uma
+vaga é trocar o status, e um candidato vinculado por engano a recrutadora tira pelo site.
+
+Os nomes dos campos são em português de propósito: é a língua em que a recrutadora fala
+com a LLM, e a LLM acerta mais o argumento quando ele tem o nome da coisa na conversa.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from django.db.models import Count, F, Q
+
+from core.domain.linkedin import canonical_linkedin_url
+from core.models import Candidate, CandidateJob, Job
+from core.services.candidates import (
+    find_by_linkedin,
+    link_candidate_to_job,
+    upsert_candidate,
+    visible_candidates,
+)
+
+
+class ToolError(Exception):
+    """Erro que a LLM consegue corrigir sozinha: volta como resultado, não como falha."""
+
+
+@dataclass
+class Context:
+    user: Any
+    base_url: str
+
+
+@dataclass
+class Tool:
+    name: str
+    title: str
+    description: str
+    input_schema: dict
+    handler: Callable[[Context, dict], dict]
+    read_only: bool = False
+    idempotent: bool = False
+
+    def definition(self) -> dict:
+        return {
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": self.input_schema,
+            "annotations": {
+                "title": self.title,
+                "readOnlyHint": self.read_only,
+                "destructiveHint": False,
+                "idempotentHint": self.read_only or self.idempotent,
+                "openWorldHint": False,
+            },
+        }
+
+
+TOOLS: dict[str, Tool] = {}
+
+
+def tool(name, title, description, properties, required=(), *, read_only=False, idempotent=False):
+    def decorator(fn):
+        TOOLS[name] = Tool(
+            name=name,
+            title=title,
+            description=description,
+            input_schema={
+                "type": "object",
+                "properties": properties,
+                "required": list(required),
+                "additionalProperties": False,
+            },
+            handler=fn,
+            read_only=read_only,
+            idempotent=idempotent,
+        )
+        return fn
+
+    return decorator
+
+
+# ---------------------------------------------------------------------------
+# Esquemas e conversões
+# ---------------------------------------------------------------------------
+
+JOB_STATUS = [c.value for c in Job.Status]
+PIPELINE = [c.value for c in CandidateJob.PipelineStatus]
+PARECER = [c.value for c in CandidateJob.ParecerType if c != CandidateJob.ParecerType.NONE]
+
+_STATUS_VAGA_TXT = ", ".join(f"{c.value} = {c.label}" for c in Job.Status)
+_PIPELINE_TXT = ", ".join(f"{c.value} = {c.label}" for c in CandidateJob.PipelineStatus)
+
+VAGA_ID = {"type": "integer", "minimum": 1, "description": "Número da vaga (o 'Nº' do site)."}
+CANDIDATO_ID = {"type": "integer", "minimum": 1, "description": "candidato_id do TalentRank."}
+NOTA = {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 100,
+    "description": "Aderência do candidato à vaga, de 0 a 100. É a nota que aparece no site.",
+}
+LISTA_OU_TEXTO = {
+    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+}
+
+
+def _lista(descricao: str) -> dict:
+    return {**LISTA_OU_TEXTO, "description": descricao + " Texto separado por vírgula ou lista."}
+
+
+def _texto(descricao: str, max_length: int | None = None) -> dict:
+    esquema = {"type": "string", "description": descricao}
+    if max_length:
+        esquema["maxLength"] = max_length
+    return esquema
+
+
+def _as_text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        return ", ".join(str(item).strip() for item in value if str(item).strip())
+    return str(value).strip()
+
+
+def _limit(args: dict, padrao: int, maximo: int) -> tuple[int, int]:
+    limite = args.get("limite") or padrao
+    deslocamento = args.get("deslocamento") or 0
+    return max(1, min(int(limite), maximo)), max(0, int(deslocamento))
+
+
+def _job(ctx: Context, vaga_id) -> Job:
+    job = Job.objects.filter(user=ctx.user, id=vaga_id).first()
+    if job is None:
+        raise ToolError(
+            f"Vaga {vaga_id} não encontrada entre as suas. Use listar_vagas para ver os números."
+        )
+    return job
+
+
+def _candidate(ctx: Context, candidato_id) -> Candidate:
+    candidate = visible_candidates(ctx.user).filter(id=candidato_id).first()
+    if candidate is None:
+        raise ToolError(f"Candidato {candidato_id} não encontrado no seu banco de talentos.")
+    return candidate
+
+
+def _decimal(value) -> float | None:
+    return float(value) if value is not None else None
+
+
+def _job_url(ctx: Context, job: Job) -> str:
+    return f"{ctx.base_url}/vagas/{job.id}/"
+
+
+def _job_summary(job: Job, total: int | None = None) -> dict:
+    return {
+        "numero": job.id,
+        "titulo": job.title,
+        "status": job.status,
+        "status_descricao": job.get_status_display(),
+        "senioridade": job.seniority,
+        "localizacao": job.location,
+        "departamento": job.department,
+        "criada_em": job.created_at.date().isoformat(),
+        "total_candidatos": total,
+    }
+
+
+def _job_full(ctx: Context, job: Job) -> dict:
+    por_status = dict(
+        job.candidate_links.values_list("pipeline_status").annotate(n=Count("id")).order_by()
+    )
+    return {
+        **_job_summary(job, sum(por_status.values())),
+        "url": _job_url(ctx, job),
+        "resumo": job.summary,
+        "stack": job.stack,
+        "tipo_contrato": job.contract_type,
+        "salario_min": job.salary_min,
+        "salario_max": job.salary_max,
+        "idioma": job.language,
+        "prioridade": job.priority,
+        "prazo": job.deadline.isoformat() if job.deadline else None,
+        "obrigatorios": job.must_have,
+        "desejaveis": job.nice_to_have,
+        "indesejaveis": job.undesirable,
+        "busca_booleana": job.boolean_search,
+        "observacoes": job.notes,
+        "candidatos_por_etapa": {
+            (CandidateJob.PipelineStatus(k).label if k else "Sem etapa"): v
+            for k, v in por_status.items()
+        },
+    }
+
+
+def _candidate_summary(c: Candidate) -> dict:
+    return {
+        "candidato_id": c.id,
+        "nome": c.name,
+        "cargo_atual": c.current_title,
+        "empresa_atual": c.current_company,
+        "localizacao": c.location,
+        "senioridade": c.seniority,
+        "linkedin_url": c.linkedin_url,
+    }
+
+
+def _candidate_full(c: Candidate) -> dict:
+    return {
+        **_candidate_summary(c),
+        "resumo": c.summary,
+        "skills": c.skills,
+        "tecnologias": c.technologies,
+        "idiomas": c.languages,
+        "certificacoes": c.certifications,
+        "anos_experiencia": _decimal(c.experience_time),
+        "tempo_medio_por_empresa": _decimal(c.average_tenure),
+        "tem_curriculo_pdf": bool(c.resume_pdf),
+        "atualizado_em": c.updated_at.isoformat(timespec="seconds"),
+    }
+
+
+def _link_info(link: CandidateJob) -> dict:
+    return {
+        "numero_vaga": link.job_id,
+        "titulo_vaga": link.job.title,
+        "nota": link.adherence_score,
+        "justificativa": link.technical_justification,
+        "etapa": link.pipeline_status,
+        "etapa_descricao": link.get_pipeline_status_display() if link.pipeline_status else "",
+    }
+
+
+# Campos da vaga: argumento da ferramenta -> campo do modelo.
+JOB_FIELDS = {
+    "titulo": "title",
+    "resumo": "summary",
+    "departamento": "department",
+    "senioridade": "seniority",
+    "localizacao": "location",
+    "stack": "stack",
+    "tipo_contrato": "contract_type",
+    "salario_min": "salary_min",
+    "salario_max": "salary_max",
+    "idioma": "language",
+    "prioridade": "priority",
+    "prazo": "deadline",
+    "obrigatorios": "must_have",
+    "desejaveis": "nice_to_have",
+    "indesejaveis": "undesirable",
+    "busca_booleana": "boolean_search",
+    "observacoes": "notes",
+    "status": "status",
+}
+
+_JOB_LIST_FIELDS = {"obrigatorios", "desejaveis", "indesejaveis"}
+
+
+def _job_max(campo: str) -> int | None:
+    return Job._meta.get_field(campo).max_length
+
+
+JOB_PROPERTIES = {
+    "titulo": _texto("Título da vaga.", _job_max("title")),
+    "resumo": _texto("Descrição da vaga: contexto, responsabilidades, time."),
+    "departamento": _texto("Área ou cliente.", _job_max("department")),
+    "senioridade": _texto("Trainee, Junior, Pleno, Senior ou Especialista.", _job_max("seniority")),
+    "localizacao": _texto("Cidade/UF, ou Remoto/Híbrido.", _job_max("location")),
+    "stack": _texto("Stack principal, ex.: Python/Django.", _job_max("stack")),
+    "tipo_contrato": _texto("CLT, PJ etc.", _job_max("contract_type")),
+    "salario_min": {"type": ["integer", "null"], "minimum": 0},
+    "salario_max": {"type": ["integer", "null"], "minimum": 0},
+    "idioma": _texto("Idioma exigido, ex.: Inglês avançado.", _job_max("language")),
+    "prioridade": _texto("Alta, Média ou Baixa.", _job_max("priority")),
+    "prazo": {
+        "type": ["string", "null"],
+        "format": "date",
+        "description": "Data limite, AAAA-MM-DD.",
+    },
+    "obrigatorios": _lista("Requisitos obrigatórios (must have)."),
+    "desejaveis": _lista("Diferenciais (nice to have)."),
+    "indesejaveis": _lista("O que desqualifica."),
+    "busca_booleana": _texto("String de busca booleana do LinkedIn para esta vaga."),
+    "observacoes": _texto("Anotações livres da recrutadora."),
+    "status": {
+        "type": "string",
+        "enum": JOB_STATUS,
+        "description": f"Etapa da vaga: {_STATUS_VAGA_TXT}. CLOSED encerra a vaga.",
+    },
+}
+
+
+def _apply_job_fields(job: Job, args: dict) -> list[str]:
+    mudaram = []
+    for arg, campo in JOB_FIELDS.items():
+        if arg not in args:
+            continue
+        valor = args[arg]
+        if arg in _JOB_LIST_FIELDS:
+            valor = _as_text(valor)
+        elif arg == "prazo":
+            if valor in (None, ""):
+                valor = None
+            else:
+                try:
+                    valor = date.fromisoformat(str(valor))
+                except ValueError:
+                    raise ToolError("prazo deve estar no formato AAAA-MM-DD.")
+        elif arg in ("salario_min", "salario_max"):
+            valor = None if valor in (None, "") else int(valor)
+        elif arg == "status":
+            if valor not in JOB_STATUS:
+                raise ToolError(f"status inválido. Use um destes: {_STATUS_VAGA_TXT}.")
+        else:
+            valor = _as_text(valor)
+            limite = _job_max(campo)
+            if limite and len(valor) > limite:
+                raise ToolError(f"{arg} passa de {limite} caracteres.")
+        if getattr(job, campo) != valor:
+            setattr(job, campo, valor)
+            mudaram.append(arg)
+    if not job.title:
+        raise ToolError("titulo é obrigatório.")
+    if job.salary_min and job.salary_max and job.salary_min > job.salary_max:
+        raise ToolError("salario_min maior que salario_max.")
+    return mudaram
+
+
+# ---------------------------------------------------------------------------
+# Vagas
+# ---------------------------------------------------------------------------
+
+
+@tool(
+    "listar_vagas",
+    "Listar vagas",
+    "Lista as vagas da recrutadora, mais recentes primeiro. Por padrão traz só as que "
+    "não estão encerradas. Use o `numero` para as outras ferramentas.",
+    {
+        "status": {
+            "type": "string",
+            "enum": [*JOB_STATUS, "TODAS"],
+            "description": f"Filtra pela etapa ({_STATUS_VAGA_TXT}) ou TODAS. "
+            "Sem filtro: todas menos CLOSED.",
+        },
+        "texto": _texto("Trecho do título, área ou local."),
+        "limite": {"type": "integer", "minimum": 1, "maximum": 100},
+    },
+    read_only=True,
+)
+def listar_vagas(ctx: Context, args: dict) -> dict:
+    qs = Job.objects.filter(user=ctx.user)
+    status = args.get("status")
+    if status == "TODAS":
+        pass
+    elif status:
+        qs = qs.filter(status=status)
+    else:
+        qs = qs.exclude(status=Job.Status.CLOSED)
+    texto = _as_text(args.get("texto"))
+    if texto:
+        qs = qs.filter(
+            Q(title__icontains=texto)
+            | Q(department__icontains=texto)
+            | Q(location__icontains=texto)
+            | Q(stack__icontains=texto)
+        )
+    limite, _ = _limit(args, 50, 100)
+    qs = qs.annotate(total=Count("candidate_links")).order_by("-created_at")
+    return {"vagas": [_job_summary(job, job.total) for job in qs[:limite]]}
+
+
+@tool(
+    "ver_vaga",
+    "Ver vaga",
+    "Todos os dados de uma vaga pelo número: requisitos obrigatórios, desejáveis, "
+    "indesejáveis, senioridade, busca booleana salva e quantos candidatos há em cada "
+    "etapa. Leia antes de buscar ou avaliar candidatos para ela.",
+    {"vaga_id": VAGA_ID},
+    required=("vaga_id",),
+    read_only=True,
+)
+def ver_vaga(ctx: Context, args: dict) -> dict:
+    return _job_full(ctx, _job(ctx, args["vaga_id"]))
+
+
+@tool(
+    "criar_vaga",
+    "Criar vaga",
+    "Abre uma vaga nova. Só `titulo` é obrigatório; preencha o que a recrutadora "
+    "informou. Devolve o número da vaga criada.",
+    {k: v for k, v in JOB_PROPERTIES.items() if k != "status"},
+    required=("titulo",),
+)
+def criar_vaga(ctx: Context, args: dict) -> dict:
+    job = Job(user=ctx.user)
+    _apply_job_fields(job, args)
+    job.save()
+    return {"vaga_criada": True, **_job_full(ctx, job)}
+
+
+@tool(
+    "atualizar_vaga",
+    "Atualizar vaga",
+    'Muda campos de uma vaga. Só os campos enviados mudam; mande "" para limpar um '
+    "texto. Para encerrar a vaga, status=CLOSED; para reabrir, status=OPEN. Também é "
+    "como se salva a busca booleana (`busca_booleana`).",
+    {"vaga_id": VAGA_ID, **JOB_PROPERTIES},
+    required=("vaga_id",),
+    idempotent=True,
+)
+def atualizar_vaga(ctx: Context, args: dict) -> dict:
+    job = _job(ctx, args["vaga_id"])
+    mudaram = _apply_job_fields(job, {k: v for k, v in args.items() if k != "vaga_id"})
+    if mudaram:
+        job.save()
+    return {"campos_alterados": mudaram, **_job_full(ctx, job)}
+
+
+# ---------------------------------------------------------------------------
+# Candidatos
+# ---------------------------------------------------------------------------
+
+
+@tool(
+    "listar_candidatos_da_vaga",
+    "Listar candidatos da vaga",
+    "Candidatos já vinculados a uma vaga, da maior nota para a menor, com etapa e "
+    "LinkedIn. Use para saber quem já está na vaga.",
+    {
+        "vaga_id": VAGA_ID,
+        "etapa": {
+            "type": "string",
+            "enum": PIPELINE,
+            "description": f"Filtra pela etapa: {_PIPELINE_TXT}.",
+        },
+        "nota_minima": {"type": "integer", "minimum": 0, "maximum": 100},
+        "limite": {"type": "integer", "minimum": 1, "maximum": 200},
+        "deslocamento": {"type": "integer", "minimum": 0, "description": "Para paginar."},
+    },
+    required=("vaga_id",),
+    read_only=True,
+)
+def listar_candidatos_da_vaga(ctx: Context, args: dict) -> dict:
+    job = _job(ctx, args["vaga_id"])
+    links = job.candidate_links.select_related("candidate", "job")
+    if args.get("etapa"):
+        links = links.filter(pipeline_status=args["etapa"])
+    if args.get("nota_minima") is not None:
+        links = links.filter(adherence_score__gte=args["nota_minima"])
+    total = links.count()
+    limite, desloc = _limit(args, 50, 200)
+    links = links.order_by(F("adherence_score").desc(nulls_last=True), "-updated_at")
+    itens = [
+        {**_candidate_summary(link.candidate), **_link_info(link)}
+        for link in links[desloc : desloc + limite]
+    ]
+    return {"numero_vaga": job.id, "total": total, "candidatos": itens}
+
+
+@tool(
+    "verificar_candidatos",
+    "Verificar candidatos",
+    "Confere, ANTES de analisar ou cadastrar, quais perfis do LinkedIn já estão no banco "
+    "de talentos e se já estão na vaga. Mande as URLs de perfil (linkedin.com/in/...) de "
+    "um lote de uma vez. Pule quem já está na vaga.",
+    {
+        "linkedin_urls": {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "URLs de perfil do LinkedIn.",
+        },
+        "vaga_id": {**VAGA_ID, "description": "Opcional: diz se cada um já está nesta vaga."},
+    },
+    required=("linkedin_urls",),
+    read_only=True,
+)
+def verificar_candidatos(ctx: Context, args: dict) -> dict:
+    job = _job(ctx, args["vaga_id"]) if args.get("vaga_id") else None
+    visiveis = visible_candidates(ctx.user)
+    resultado = []
+    for url in args["linkedin_urls"][:100]:
+        candidate = find_by_linkedin(visiveis, url)
+        item = {"linkedin_url": canonical_linkedin_url(url), "ja_no_banco": candidate is not None}
+        if candidate is not None:
+            links = list(candidate.job_links.filter(job__user=ctx.user).select_related("job"))
+            item.update(
+                {
+                    "candidato_id": candidate.id,
+                    "nome": candidate.name,
+                    "vagas": [_link_info(link) for link in links],
+                }
+            )
+            if job is not None:
+                item["ja_na_vaga"] = any(link.job_id == job.id for link in links)
+        elif job is not None:
+            item["ja_na_vaga"] = False
+        resultado.append(item)
+    resumo = {
+        "total": len(resultado),
+        "novos": sum(1 for r in resultado if not r["ja_no_banco"]),
+    }
+    if job is not None:
+        resumo["ja_na_vaga"] = sum(1 for r in resultado if r.get("ja_na_vaga"))
+    return {**resumo, "perfis": resultado}
+
+
+@tool(
+    "buscar_candidatos",
+    "Buscar no banco de talentos",
+    "Procura no banco de talentos do site por palavras (nome, cargo, empresa, skills, "
+    "tecnologias, resumo — todas as palavras precisam aparecer), local e senioridade. "
+    "Use para achar no banco gente que serve para uma vaga antes de ir ao LinkedIn.",
+    {
+        "texto": _texto("Palavras, ex.: 'python django aws'."),
+        "localizacao": _texto("Trecho do local."),
+        "senioridade": _texto("Trecho da senioridade."),
+        "excluir_vaga_id": {
+            **VAGA_ID,
+            "description": "Deixa de fora quem já está nesta vaga.",
+        },
+        "limite": {"type": "integer", "minimum": 1, "maximum": 100},
+        "deslocamento": {"type": "integer", "minimum": 0},
+    },
+    read_only=True,
+)
+def buscar_candidatos(ctx: Context, args: dict) -> dict:
+    qs = visible_candidates(ctx.user)
+    for termo in _as_text(args.get("texto")).replace(",", " ").split()[:10]:
+        qs = qs.filter(
+            Q(name__icontains=termo)
+            | Q(current_title__icontains=termo)
+            | Q(current_company__icontains=termo)
+            | Q(skills__icontains=termo)
+            | Q(technologies__icontains=termo)
+            | Q(summary__icontains=termo)
+            | Q(certifications__icontains=termo)
+        )
+    if args.get("localizacao"):
+        qs = qs.filter(location__icontains=_as_text(args["localizacao"]))
+    if args.get("senioridade"):
+        qs = qs.filter(seniority__icontains=_as_text(args["senioridade"]))
+    if args.get("excluir_vaga_id"):
+        job = _job(ctx, args["excluir_vaga_id"])
+        qs = qs.exclude(job_links__job=job)
+    total = qs.count()
+    limite, desloc = _limit(args, 30, 100)
+    itens = []
+    for c in qs.order_by("-updated_at")[desloc : desloc + limite]:
+        itens.append(
+            {
+                **_candidate_summary(c),
+                "skills": c.skills[:300],
+                "tecnologias": c.technologies[:300],
+                "anos_experiencia": _decimal(c.experience_time),
+            }
+        )
+    return {"total": total, "candidatos": itens}
+
+
+@tool(
+    "ver_candidato",
+    "Ver candidato",
+    "Perfil completo de um candidato do banco, pelo candidato_id ou pela URL do "
+    "LinkedIn, com as vagas em que está, nota, etapa e parecer de cada uma.",
+    {
+        "candidato_id": CANDIDATO_ID,
+        "linkedin_url": _texto("URL do perfil, se não souber o candidato_id."),
+    },
+    read_only=True,
+)
+def ver_candidato(ctx: Context, args: dict) -> dict:
+    if args.get("candidato_id"):
+        candidate = _candidate(ctx, args["candidato_id"])
+    elif args.get("linkedin_url"):
+        candidate = find_by_linkedin(visible_candidates(ctx.user), args["linkedin_url"])
+        if candidate is None:
+            raise ToolError("Nenhum candidato do banco com esse LinkedIn.")
+    else:
+        raise ToolError("Informe candidato_id ou linkedin_url.")
+    vinculos = []
+    for link in candidate.job_links.filter(job__user=ctx.user).select_related("job"):
+        vinculos.append(
+            {
+                **_link_info(link),
+                "status_vaga": link.job.get_status_display(),
+                "parecer": link.parecer,
+                "tipo_parecer": link.parecer_type,
+                "pronto_em": link.ready_at.isoformat() if link.ready_at else None,
+            }
+        )
+    return {**_candidate_full(candidate), "vagas": vinculos}
+
+
+CANDIDATE_FIELDS = {
+    "nome": "name",
+    "cargo_atual": "current_title",
+    "empresa_atual": "current_company",
+    "localizacao": "location",
+    "resumo": "summary",
+    "skills": "skills",
+    "tecnologias": "technologies",
+    "idiomas": "languages",
+    "certificacoes": "certifications",
+    "senioridade": "seniority",
+    "anos_experiencia": "experience_time",
+    "tempo_medio_por_empresa": "average_tenure",
+}
+
+CANDIDATE_PROPERTIES = {
+    "linkedin_url": _texto(
+        "URL do PERFIL (https://www.linkedin.com/in/...), aberta no perfil — não a da "
+        "página de busca. É o que identifica o candidato."
+    ),
+    "nome": _texto("Nome completo."),
+    "cargo_atual": _texto("Cargo atual."),
+    "empresa_atual": _texto("Empresa atual."),
+    "localizacao": _texto("Cidade/UF ou país."),
+    "resumo": _texto("Resumo da trajetória, em poucas linhas."),
+    "skills": _lista("Competências."),
+    "tecnologias": _lista("Linguagens, frameworks, ferramentas."),
+    "idiomas": _lista("Idiomas e nível."),
+    "certificacoes": _lista("Certificações."),
+    "senioridade": _texto(
+        "Trainee (0-1 ano), Junior (1-2), Pleno (2-5), Senior (5-8) ou Especialista (8+), "
+        "contando só experiência em tecnologia."
+    ),
+    "anos_experiencia": {"type": ["number", "null"], "minimum": 0, "maximum": 99.9},
+    "tempo_medio_por_empresa": {
+        "type": ["number", "null"],
+        "minimum": 0,
+        "maximum": 99.9,
+        "description": "Média de permanência por empresa, em anos.",
+    },
+}
+
+
+def _check_score(valor) -> int | None:
+    if valor is None:
+        return None
+    # 85.0 é 85; 85.5 não é nota do site, que guarda inteiro.
+    if isinstance(valor, float) and valor.is_integer():
+        valor = int(valor)
+    if isinstance(valor, bool) or not isinstance(valor, int) or not 0 <= valor <= 100:
+        raise ToolError("nota deve ser um inteiro de 0 a 100.")
+    return valor
+
+
+@tool(
+    "registrar_candidato",
+    "Registrar candidato",
+    "Cadastra um candidato encontrado (ou completa o cadastro de quem já está no banco, "
+    "reconhecido pelo LinkedIn) e, com `vaga_id`, vincula à vaga com a nota e a "
+    "justificativa. Nunca duplica: o mesmo LinkedIn é sempre o mesmo candidato. Se ele já "
+    "estava na vaga, atualiza a nota e devolve a anterior. A etapa só é gravada em vínculo "
+    "novo — para mudar etapa depois, use atualizar_candidato_na_vaga.",
+    {
+        **CANDIDATE_PROPERTIES,
+        "vaga_id": {
+            **VAGA_ID,
+            "description": "Vaga em que o candidato entra. Sem ela, "
+            "o candidato só vai para o banco de talentos.",
+        },
+        "nota": {**NOTA, "description": NOTA["description"] + " Obrigatória com vaga_id."},
+        "justificativa": _texto(
+            "Uma frase curta (até ~150 caracteres) com os principais pontos de aderência."
+        ),
+        "etapa": {
+            "type": "string",
+            "enum": PIPELINE,
+            "description": f"Etapa inicial, se a recrutadora pediu: {_PIPELINE_TXT}.",
+        },
+    },
+    required=("linkedin_url",),
+)
+def registrar_candidato(ctx: Context, args: dict) -> dict:
+    job = _job(ctx, args["vaga_id"]) if args.get("vaga_id") else None
+    nota = _check_score(args.get("nota"))
+    if job is not None and nota is None:
+        raise ToolError("Com vaga_id, mande a nota (0 a 100) da aderência à vaga.")
+    if args.get("etapa") and args["etapa"] not in PIPELINE:
+        raise ToolError(f"etapa inválida. Use uma destas: {_PIPELINE_TXT}.")
+
+    dados = {"linkedin_url": args.get("linkedin_url", "")}
+    for arg, campo in CANDIDATE_FIELDS.items():
+        if arg in args:
+            valor = args[arg]
+            dados[campo] = (
+                valor if campo in ("experience_time", "average_tenure") else (_as_text(valor))
+            )
+    try:
+        candidate, criado, mudaram = upsert_candidate(ctx.user, dados)
+    except ValueError as exc:
+        raise ToolError(str(exc))
+
+    resposta = {
+        "candidato_id": candidate.id,
+        "nome": candidate.name,
+        "linkedin_url": candidate.linkedin_url,
+        "candidato_novo": criado,
+        "campos_atualizados": [arg for arg, campo in CANDIDATE_FIELDS.items() if campo in mudaram],
+    }
+    if job is not None:
+        ja_existia = CandidateJob.objects.filter(job=job, candidate=candidate).exists()
+        link, vinculo_novo, anterior = link_candidate_to_job(
+            job,
+            candidate,
+            score=nota,
+            justification=_as_text(args["justificativa"]) if "justificativa" in args else None,
+            pipeline_status=None if ja_existia else (args.get("etapa") or None),
+        )
+        resposta["vaga"] = {
+            "numero_vaga": job.id,
+            "vinculo_novo": vinculo_novo,
+            "nota": link.adherence_score,
+            "nota_anterior": anterior,
+            "etapa": link.pipeline_status,
+        }
+        if not vinculo_novo:
+            resposta["aviso"] = "O candidato já estava nesta vaga; a nota foi atualizada."
+    return resposta
+
+
+@tool(
+    "atualizar_candidato_na_vaga",
+    "Atualizar candidato na vaga",
+    "Muda o que é do candidato naquela vaga: etapa do funil, nota, justificativa ou "
+    'parecer. Só os campos enviados mudam; etapa "" tira o candidato de qualquer etapa.',
+    {
+        "vaga_id": VAGA_ID,
+        "candidato_id": CANDIDATO_ID,
+        "etapa": {
+            "type": "string",
+            "enum": [*PIPELINE, ""],
+            "description": f"Etapa do funil: {_PIPELINE_TXT}.",
+        },
+        "nota": NOTA,
+        "justificativa": _texto("Frase curta com os pontos de aderência."),
+        "parecer": _texto(
+            "Parecer para o gestor/cliente, em português, tom profissional, sem gerúndio."
+        ),
+        "tipo_parecer": {
+            "type": "string",
+            "enum": PARECER,
+            "description": "RESUMIDO (1 parágrafo), COMPLETO (2) ou ROBUSTO (4).",
+        },
+    },
+    required=("vaga_id", "candidato_id"),
+    idempotent=True,
+)
+def atualizar_candidato_na_vaga(ctx: Context, args: dict) -> dict:
+    job = _job(ctx, args["vaga_id"])
+    link = (
+        CandidateJob.objects.select_related("candidate", "job")
+        .filter(job=job, candidate_id=args["candidato_id"])
+        .first()
+    )
+    if link is None:
+        raise ToolError(
+            f"O candidato {args['candidato_id']} não está na vaga {job.id}. "
+            "Para incluir, use registrar_candidato com vaga_id."
+        )
+    mudaram = []
+    if "etapa" in args:
+        if args["etapa"] not in (*PIPELINE, ""):
+            raise ToolError(f"etapa inválida. Use uma destas: {_PIPELINE_TXT}.")
+        link.pipeline_status = args["etapa"]
+        mudaram.append("etapa")
+    if "nota" in args:
+        link.adherence_score = _check_score(args["nota"])
+        mudaram.append("nota")
+    if "justificativa" in args:
+        link.technical_justification = _as_text(args["justificativa"])
+        mudaram.append("justificativa")
+    if "parecer" in args:
+        link.parecer = _as_text(args["parecer"])
+        mudaram.append("parecer")
+        if "tipo_parecer" not in args and link.parecer and not link.parecer_type:
+            link.parecer_type = CandidateJob.ParecerType.COMPLETO
+    if "tipo_parecer" in args:
+        if args["tipo_parecer"] not in PARECER:
+            raise ToolError("tipo_parecer deve ser RESUMIDO, COMPLETO ou ROBUSTO.")
+        link.parecer_type = args["tipo_parecer"]
+        mudaram.append("tipo_parecer")
+    if not mudaram:
+        raise ToolError("Nada para mudar: mande etapa, nota, justificativa ou parecer.")
+    link.save()
+    return {
+        "campos_alterados": mudaram,
+        **_candidate_summary(link.candidate),
+        **_link_info(link),
+        "parecer": link.parecer,
+        "tipo_parecer": link.parecer_type,
+        "pronto_em": link.ready_at.isoformat() if link.ready_at else None,
+    }
