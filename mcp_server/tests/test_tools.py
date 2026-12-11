@@ -328,3 +328,29 @@ def test_banco_de_50_em_50_e_deixa_de_fora_quem_ja_esta_na_vaga(user):
     python = call(user, "buscar_candidatos", texto="python django", excluir_vaga_id=vaga.id)
     # 30 têm Python e Django; 2 deles (C1, C3) já estão na vaga.
     assert python["total"] == 28
+
+
+# --- ver_candidato ----------------------------------------------------------------
+
+
+def test_ver_candidato_por_id_ou_linkedin_com_as_vagas(user, django_user_model):
+    from core.models import Candidate, CandidateJob
+    from mcp_server.tools import ToolError
+
+    c = Candidate.objects.create(
+        user=user, name="Ana", linkedin_url="https://www.linkedin.com/in/ana", skills="Python"
+    )
+    vaga = Job.objects.create(user=user, title="Dev")
+    CandidateJob.objects.create(job=vaga, candidate=c, adherence_score=85, parecer="Ótima.")
+
+    por_id = call(user, "ver_candidato", candidato_id=c.id)
+    por_url = call(user, "ver_candidato", linkedin_url="linkedin.com/in/Ana/")
+    assert por_id == por_url
+    assert por_id["skills"] == "Python"
+    assert por_id["vagas"][0]["nota"] == 85
+    assert por_id["vagas"][0]["parecer"] == "Ótima."
+
+    outra = django_user_model.objects.create_user(username="outra", password="x" * 12)
+    dela = Candidate.objects.create(user=outra, name="Dela", linkedin_url="https://x/dela")
+    with pytest.raises(ToolError):
+        call(user, "ver_candidato", candidato_id=dela.id)
