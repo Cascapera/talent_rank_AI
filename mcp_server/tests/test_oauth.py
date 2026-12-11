@@ -382,3 +382,10 @@ def test_desconectar_so_afeta_o_proprio_usuario(client, tokens, django_user_mode
     client.force_login(outro)
     client.post("/conectar-ia/", {"family": AccessToken.objects.get().family})
     assert AccessToken.objects.get().revoked_at is None
+
+
+def test_pagina_conectar_ia_traz_o_manual_das_ferramentas(client_logged):
+    html = client_logged.get("/conectar-ia/").content.decode()
+    assert "Como usar as ferramentas" in html
+    assert html.count("<details>") == 9
+    assert "Busque candidatos para a vaga Nº 12" in html

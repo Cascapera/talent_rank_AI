@@ -1,5 +1,23 @@
 {% extends "core/base_logged.html" %}
 {% block title %}Conectar IA — Talent Rank AI{% endblock %}
+{% block extra_style %}
+<style>
+  .manual details { border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; background: #fff; }
+  .manual summary { cursor: pointer; padding: 12px 16px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  .manual summary::-webkit-details-marker { display: none; }
+  .manual summary::after { content: "+"; font-size: 20px; color: var(--muted); line-height: 1; }
+  .manual details[open] summary::after { content: "−"; }
+  .manual details[open] summary { border-bottom: 1px solid var(--border); }
+  .manual .manual-body { padding: 8px 18px 14px; line-height: 1.7; }
+  .manual .manual-body h3 { font-size: 15px; margin: 14px 0 4px; }
+  .manual .manual-intro, .manual .muted { color: var(--muted); }
+  .manual .prompt { position: relative; background: #eef4ff; border-left: 4px solid var(--primary); border-radius: 8px; padding: 8px 70px 8px 12px; margin: 6px 0; font-family: Consolas, monospace; font-size: 13px; white-space: pre-wrap; }
+  .manual .prompt button { position: absolute; top: 6px; right: 6px; border: 1px solid var(--border); background: #fff; border-radius: 6px; font-size: 12px; padding: 2px 8px; cursor: pointer; }
+  .manual .tip { background: #e9f7ee; border-left: 4px solid #15803d; border-radius: 8px; padding: 8px 12px; }
+  .manual .warn { background: #fff4e5; border-left: 4px solid #b45309; border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+  .manual code { background: #f0f2f5; border-radius: 4px; padding: 1px 5px; }
+</style>
+{% endblock %}
 {% block content %}
 <h1>Conectar IA</h1>
 <p>Conecte o Claude ou o ChatGPT ao TalentRank. A IA passa a ler suas vagas, buscar
@@ -26,13 +44,16 @@
   </ol>
   <h2 style="font-size: 18px;">ChatGPT</h2>
   <ol style="color: var(--muted); line-height: 1.8;">
-    <li>Em chatgpt.com, abra <strong>Configurações → Aplicativos e conectores</strong>
-      (em alguns planos é preciso ligar o <strong>Modo desenvolvedor</strong> em Avançado).</li>
-    <li>Crie um conector com a URL acima e autenticação <strong>OAuth</strong>.</li>
+    <li>No ChatGPT, clique em <strong>Add custom MCP server</strong> (fica ao lado de
+      <strong>Add plugin</strong>).</li>
+    <li>Nome: <strong>TalentRank</strong>. URL: o endereço acima. Autenticação:
+      <strong>OAuth</strong>.</li>
     <li>Autorize na tela do TalentRank que abrir.</li>
   </ol>
   <p>O número da vaga aparece como <strong>Nº</strong> na lista de vagas e na página de cada vaga.</p>
 </div>
+
+{% include "mcp_server/_manual.html" %}
 
 <div class="card">
   <h2 style="margin-top: 0; font-size: 18px;">Conexões ativas</h2>
@@ -60,4 +81,21 @@
     <p class="empty">Nenhuma IA conectada ainda.</p>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_script %}
+<script>
+  document.querySelectorAll('.manual .prompt').forEach(function (bloco) {
+    var botao = document.createElement('button');
+    botao.type = 'button';
+    botao.textContent = 'Copiar';
+    botao.addEventListener('click', function () {
+      navigator.clipboard.writeText(bloco.firstChild.textContent.trim()).then(function () {
+        botao.textContent = 'Copiado';
+        setTimeout(function () { botao.textContent = 'Copiar'; }, 1500);
+      });
+    });
+    bloco.appendChild(botao);
+  });
+</script>
 {% endblock %}
