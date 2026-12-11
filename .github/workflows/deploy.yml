@@ -5,13 +5,17 @@ on:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
 
+# Produção na Contabo, em Docker (docker-compose.yml, projeto `talent-rank`,
+# em /home/ubuntu/talent-rank). O servidor é compartilhado com outras
+# aplicações: nada aqui é global (sem prune, sem `down`).
 jobs:
   deploy:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy to Lightsail
+      - name: Deploy na Contabo
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -25,11 +29,13 @@ jobs:
           script_stop: true
           script: |
             set -e
-            cd /var/www/talent_rank_ai
-            source .venv/bin/activate
-            git pull origin main
-            pip install -r requirements.txt --quiet
-            python manage.py migrate --noinput
-            python manage.py collectstatic --noinput
-            sudo systemctl restart talent_rank_ai
+            cd /home/ubuntu/talent-rank
+            git fetch origin main
+            git reset --hard origin/main
+            docker compose build web
+            # Migra com a imagem nova antes de trocar o que está no ar.
+            docker compose run --rm -T web python manage.py migrate --noinput </dev/null
+            docker compose up -d --wait
+            docker compose ps
+            curl -fsS -o /dev/null -H "Host: talentrankai.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:8082/
             echo "Deploy concluído com sucesso"

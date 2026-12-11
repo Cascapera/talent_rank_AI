@@ -1,0 +1,20 @@
+# O .env entra pelo `env_file` do compose, nunca na imagem: o settings faz
+# `load_dotenv(override=True)` e um .env embutido passaria por cima do
+# POSTGRES_HOST=db que o compose define.
+.env
+.env.*
+.git
+.github
+.venv*
+venv
+env
+media
+staticfiles
+backups
+cache
+_quarentena*
+__pycache__
+*.pyc
+.pytest_cache
+.idea
+.vscode
