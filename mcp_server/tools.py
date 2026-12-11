@@ -435,8 +435,14 @@ def ver_vaga(ctx: Context, args: dict) -> dict:
 @tool(
     "criar_vaga",
     "Criar vaga",
-    "Abre uma vaga nova. Só `titulo` é obrigatório; preencha o que a recrutadora "
-    "informou. Devolve o número da vaga criada.",
+    "Abre uma vaga nova (nasce Aberta) e devolve o número dela. A recrutadora costuma "
+    "colar a descrição completa: extraia dela cada campo e guarde o texto inteiro em "
+    "`resumo`. ANTES de chamar, diga quais campos importantes ficaram faltando (senioridade, "
+    "stack, local, idioma, salário, tipo de contrato, obrigatórios, desejáveis, "
+    "indesejáveis) e ofereça montar a busca booleana; pergunte se ela quer completar. "
+    "Depois, mostre um resumo da vaga como vai ficar (cargo, senioridade, stack, local, "
+    "salário, contrato, obrigatórios, desejáveis, indesejáveis, busca booleana) e só "
+    "chame quando ela confirmar.",
     {k: v for k, v in JOB_PROPERTIES.items() if k != "status"},
     required=("titulo",),
 )

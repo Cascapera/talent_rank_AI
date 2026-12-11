@@ -33,6 +33,11 @@ INSTRUCTIONS = """\
 TalentRank é o sistema de recrutamento da recrutadora: vagas, banco de talentos e o funil \
 de cada candidato. Responda sempre em português do Brasil.
 
+Para abrir uma vaga, a recrutadora cola a descrição completa. Extraia os campos, mostre \
+o que ficou faltando e ofereça montar a busca booleana. Depois que ela completar (ou \
+disser para seguir assim), mostre um resumo da vaga como vai ficar e crie (criar_vaga) só \
+quando ela confirmar.
+
 A vaga é identificada pelo NÚMERO que aparece no site ("Nº 12"). Quando a recrutadora \
 pedir para buscar candidatos para uma vaga:
 1. ver_vaga com o número: leia obrigatórios, desejáveis, indesejáveis, senioridade e a \

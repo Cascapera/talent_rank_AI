@@ -123,3 +123,48 @@ def test_ver_vaga_de_outra_recrutadora_nao_aparece(user, django_user_model):
     job = Job.objects.create(user=outra, title="Dela")
     with pytest.raises(ToolError):
         call(user, "ver_vaga", vaga_id=job.id)
+
+
+# --- criar_vaga -------------------------------------------------------------------
+
+
+def test_criar_vaga_com_a_descricao_completa(user):
+    descricao = "Empresa X busca dev backend sênior. " * 40
+    vaga = call(
+        user,
+        "criar_vaga",
+        titulo="Dev Backend Sênior",
+        resumo=descricao,
+        senioridade="Senior",
+        stack="Python/Django",
+        salario_min=12000,
+        salario_max=16000,
+        tipo_contrato="CLT",
+        obrigatorios=["Python", "Django", "PostgreSQL"],
+        prazo="2027-01-31",
+    )
+    job = Job.objects.get(id=vaga["numero"])
+    assert job.user == user
+    assert job.status == Job.Status.OPEN
+    assert job.summary == descricao.strip()  # o texto inteiro fica no site
+    assert job.must_have == "Python, Django, PostgreSQL"
+    assert (job.salary_min, job.salary_max) == (12000, 16000)
+    assert str(job.deadline) == "2027-01-31"
+    assert vaga["url"].endswith(f"/vagas/{job.id}/")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"titulo": ""},
+        {"titulo": "x" * 201},
+        {"titulo": "Dev", "prazo": "31/01/2027"},
+        {"titulo": "Dev", "salario_min": 9000, "salario_max": 5000},
+    ],
+)
+def test_criar_vaga_recusa_dado_invalido_sem_criar(user, args):
+    from mcp_server.tools import ToolError
+
+    with pytest.raises(ToolError):
+        call(user, "criar_vaga", **args)
+    assert not Job.objects.exists()
