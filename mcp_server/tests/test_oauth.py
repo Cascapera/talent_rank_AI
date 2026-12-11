@@ -420,3 +420,24 @@ def test_initialize_com_cabecalho_de_versao_nova_negocia_em_vez_de_recusar(clien
         **auth,
     )
     assert resp.status_code == 400
+
+
+def test_endpoints_de_maquina_nao_exigem_csrf(tokens):
+    """O cliente de teste pula o CSRF; o Claude e o ChatGPT não mandam cookie nem token.
+
+    Sem este teste, um `@csrf_exempt` fora do lugar passou na suíte e derrubou o
+    conector em produção com 403.
+    """
+    from django.test import Client
+
+    _, dados = tokens
+    sem_csrf = Client(enforce_csrf_checks=True)
+    resp = sem_csrf.post(
+        "/mcp",
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {dados['access_token']}",
+    )
+    assert resp.status_code == 200, resp.content[:200]
+    for caminho in ("/oauth/register", "/oauth/token"):
+        assert sem_csrf.post(caminho, {}).status_code != 403, caminho
