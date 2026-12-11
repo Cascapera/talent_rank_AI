@@ -197,6 +197,10 @@ def _handle(message, token, request):
 
 
 @csrf_exempt
+def _is_initialize(corpo) -> bool:
+    return isinstance(corpo, dict) and corpo.get("method") == "initialize"
+
+
 @cors
 def mcp(request):
     if request.method != "POST":
@@ -208,16 +212,19 @@ def mcp(request):
     if token is None:
         return unauthorized(request, motivo)
 
-    versao = request.META.get("HTTP_MCP_PROTOCOL_VERSION")
-    if versao and versao not in SUPPORTED_VERSIONS:
-        return JsonResponse(
-            _error(None, -32600, f"MCP-Protocol-Version não suportada: {versao}"), status=400
-        )
-
     try:
         corpo = json.loads(request.body)
     except (ValueError, UnicodeDecodeError):
         return JsonResponse(_error(None, -32700, "JSON inválido."), status=400)
+
+    # No `initialize` a versão se negocia pelo corpo: o Claude abre a sessão já com o
+    # cabeçalho de uma versão mais nova que as nossas, e recusar ali custava uma volta
+    # a mais por conversa. Nas demais mensagens a versão já foi combinada.
+    versao = request.META.get("HTTP_MCP_PROTOCOL_VERSION")
+    if versao and versao not in SUPPORTED_VERSIONS and not _is_initialize(corpo):
+        return JsonResponse(
+            _error(None, -32600, f"MCP-Protocol-Version não suportada: {versao}"), status=400
+        )
 
     if isinstance(corpo, list):  # lote, do transporte de 2025-03-26
         respostas = [r for r in (_handle(m, token, request) for m in corpo) if r is not None]
