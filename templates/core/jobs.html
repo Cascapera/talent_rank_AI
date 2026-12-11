@@ -61,6 +61,7 @@
       <table class="table">
         <thead>
           <tr>
+            <th>Nº</th>
             <th>Título</th>
             <th>Status</th>
             <th>Senioridade</th>
@@ -75,6 +76,7 @@
         <tbody>
           {% for job in jobs %}
             <tr>
+              <td><strong>{{ job.id }}</strong></td>
               <td>
                 <a href="{% url 'job_detail' job.id %}">
                   {{ job.title }}

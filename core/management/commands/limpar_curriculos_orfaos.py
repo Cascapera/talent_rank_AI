@@ -30,7 +30,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from core.models import Candidate, ImportJob
+from core.models import Candidate
 
 MANIFESTO = "manifesto.csv"
 
@@ -47,25 +47,12 @@ def _raiz() -> Path:
     return Path(settings.MEDIA_ROOT) / "resumes"
 
 
-def importacao_viva() -> ImportJob | None:
-    """Job `RUNNING` com heartbeat recente. Um job morto de ontem não conta.
-
-    Enquanto uma importação roda, arquivos aparecem em disco antes de a linha existir no
-    banco — e seriam vistos como órfãos.
-    """
-    limite = getattr(settings, "IMPORT_JOB_STALE_AFTER_SECONDS", 900)
-    corte = timezone.now() - timedelta(seconds=limite)
-    return ImportJob.objects.filter(
-        status=ImportJob.Status.RUNNING, heartbeat_at__gte=corte
-    ).first()
-
-
 def encontrar_orfaos(dias: int) -> tuple[list[Path], list[Path]]:
     """Devolve `(orfaos, recentes_preservados)`.
 
-    O corte por `mtime` é a segunda guarda, independente da checagem de job vivo: cobre a
-    janela entre gravar o arquivo e gravar a linha, e o caso de uma importação que morreu
-    no meio deixando arquivo sem dono que ainda pode ser reaproveitado.
+    O corte por `mtime` cobre a janela entre gravar o arquivo e gravar a linha. A checagem
+    de importação viva saiu junto com a importação por PDF: o site não grava mais
+    currículo sozinho.
     """
     raiz = _raiz()
     if not raiz.is_dir():
@@ -170,14 +157,6 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if options["restaurar"]:
             return self._restaurar()
-
-        job = importacao_viva()
-        if job is not None:
-            raise CommandError(
-                f"importação {job.id} está rodando (heartbeat em {job.heartbeat_at}). "
-                "Arquivo gravado agora ainda não tem linha no banco e pareceria órfão. "
-                "Rode de novo quando ela terminar."
-            )
 
         orfaos, recentes = encontrar_orfaos(options["dias"])
         total = sum(p.stat().st_size for p in orfaos)

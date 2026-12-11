@@ -160,7 +160,7 @@
 {% block content %}
   <div class="header-row">
     <div>
-      <h1>{{ job.title }}</h1>
+      <h1><span style="color: var(--muted); font-weight: 600;">Nº {{ job.id }}</span> · {{ job.title }}</h1>
       <p class="job-summary">{{ job.summary|default:"Sem descrição resumida." }}</p>
     </div>
     <div class="actions" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -179,57 +179,7 @@
           {% endfor %}
         </select>
       </div>
-      <a class="btn primary" href="#import">Importar ZIP</a>
-      <button class="btn" id="searchInPoolBtn" data-job-id="{{ job.id }}">Buscar no banco</button>
       <a class="btn" href="{% url 'job_edit' job.id %}">Editar vaga</a>
-    </div>
-  </div>
-
-  <!-- Modal de Match Mínimo para Busca no Banco -->
-  <div id="searchFiltersModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
-    <div class="card" style="max-width: 480px; width: 90%;">
-      <h2 style="margin-top: 0;">Buscar candidatos compatíveis</h2>
-      <p style="color: var(--muted); margin-bottom: 20px;">
-        O sistema compara os requisitos da vaga (skills obrigatórias, stack, desejáveis,
-        senioridade e idioma) com os candidatos do banco. Apenas quem atingir o match
-        mínimo abaixo será enviado para a avaliação final por IA.
-      </p>
-
-      <form id="searchFiltersForm" method="post" action="{% url 'preview_candidates_search' job.id %}">
-        {% csrf_token %}
-        <div style="margin-bottom: 20px;">
-          <label for="search_min_score">Match mínimo (%)</label>
-          <input type="number" id="search_min_score" name="min_score" min="0" max="100" step="5" value="{{ pool_match_min_score }}" required style="max-width: 120px;" />
-        </div>
-
-        <div style="display: flex; gap: 10px; justify-content: flex-end;">
-          <button type="button" class="btn" id="cancelSearchFiltersBtn" style="background: var(--muted);">Cancelar</button>
-          <button type="submit" class="btn primary">Buscar</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Modal de Preview dos Candidatos Compatíveis -->
-  <div id="previewCandidatesModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1001; align-items: center; justify-content: center;">
-    <div class="card" style="max-width: 900px; width: 95%; max-height: 90vh; overflow-y: auto;">
-      <h2 style="margin-top: 0;">Candidatos Compatíveis</h2>
-      <div id="previewTotal" style="margin-bottom: 15px; color: var(--primary); font-weight: bold;"></div>
-      
-      <div id="previewCandidatesList" style="margin-bottom: 20px;">
-        <!-- Lista será preenchida via JavaScript -->
-      </div>
-      
-      <div id="previewPagination" style="display: flex; justify-content: center; gap: 10px; margin-bottom: 20px;">
-        <!-- Paginação será preenchida via JavaScript -->
-      </div>
-      
-      <div style="display: flex; gap: 10px; justify-content: flex-end;">
-        <button type="button" class="btn" id="newSearchBtn" style="background: var(--muted);">Fazer Nova Busca</button>
-        <button type="button" class="btn primary" id="analyzeAndLinkBtn">Analisar e Vincular</button>
-      </div>
-    </div>
-  </div>
     </div>
   </div>
 
@@ -320,32 +270,6 @@
   <div class="section">
     <h2>Candidatos da vaga</h2>
     <div class="card">
-      <div id="searchStatus" data-status-url="{% url 'job_search_status' job.id %}" style="margin-bottom: 12px; min-height: 20px;">
-        {% if search_status and search_status.status == "running" %}
-          <div style="color: var(--primary);">
-            <strong>Busca em andamento:</strong> {{ search_status.processed|default:0 }}/{{ search_status.total|default:"?" }}
-            {% if search_status.errors %}
-              <span style="color: #d32f2f;">({{ search_status.errors }} erro(s))</span>
-            {% endif %}
-          </div>
-        {% elif search_status and search_status.status == "completed" %}
-          <div style="color: var(--primary);">
-            <strong>Busca concluída.</strong>
-            {% if search_status.result %}
-              <div style="margin-top: 6px; font-size: 12px; color: var(--muted);">
-                {{ search_status.result.linked }} candidatos vinculados
-                {% if search_status.result.errors %}
-                  <span style="color: #d32f2f;">, {{ search_status.result.errors }} erro(s)</span>
-                {% endif %}
-              </div>
-            {% endif %}
-          </div>
-        {% elif search_status and search_status.status == "error" %}
-          <div style="color: #d32f2f;">
-            <strong>Falha na busca:</strong> {{ search_status.message|default:"Erro desconhecido" }}
-          </div>
-        {% endif %}
-      </div>
       <form method="get" class="filters-form" style="margin-bottom: 8px;">
         <div class="grid-2 filters-grid">
           <div>
@@ -549,18 +473,18 @@
                   </select>
                 </td>
                 <td class="ready-at-cell">{{ link.ready_at|date:"d/m/Y"|default:"-" }}</td>
-                <td class="parecer-cell" data-candidate-job-id="{{ link.id }}" data-job-id="{{ job.id }}" data-candidate-name="{{ link.candidate.name|escape }}">
-                  {% if link.pipeline_status == "ENVIADO_GESTOR" or link.pipeline_status == "ENVIADO_CLIENTE" %}
+                <td class="parecer-cell">
+                  {% if link.parecer %}
                     <button
                       type="button"
                       class="btn btn-parecer"
-                      data-candidate-job-id="{{ link.id }}"
-                      data-job-id="{{ job.id }}"
-                      data-candidate-name="{{ link.candidate.name|escape }}"
+                      data-candidate-name="{{ link.candidate.name }}"
+                      data-parecer-type="{{ link.get_parecer_type_display }}"
                       style="padding: 4px 8px; font-size: 11px;"
                     >
-                      Gerar parecer
+                      Ver parecer
                     </button>
+                    <div class="parecer-fonte" hidden>{{ link.parecer }}</div>
                   {% else %}
                     -
                   {% endif %}
@@ -619,87 +543,15 @@
   <div id="parecerModalOverlay" class="modal-overlay">
     <div class="modal-parecer">
       <div class="modal-parecer-header">
-        <h3 id="parecerModalTitle" style="margin: 0; font-size: 18px;">Parecer — <span id="parecerCandidateName"></span></h3>
+        <h3 style="margin: 0; font-size: 18px;">Parecer — <span id="parecerCandidateName"></span></h3>
+        <p id="parecerTipo" style="margin-top: 4px; font-size: 12px;"></p>
       </div>
       <div class="modal-parecer-body">
-        <div id="parecerModalContent">
-          <p id="parecerLoading" style="display: none; color: var(--muted);">Carregando...</p>
-          <p id="parecerGenerating" style="display: none; color: var(--primary);">Gerando parecer...</p>
-          <p id="parecerError" style="display: none; color: #d32f2f;"></p>
-          <div id="parecerTypeForm" style="display: none;">
-            <label for="parecerTypeSelect">Tipo de parecer:</label>
-            <select id="parecerTypeSelect" style="margin: 8px 0 12px; display: block; width: 100%; padding: 8px;">
-              <option value="RESUMIDO">Resumido (1 parágrafo, 5 linhas)</option>
-              <option value="COMPLETO">Completo (2 parágrafos, 10 linhas)</option>
-              <option value="ROBUSTO">Robusto (4 parágrafos, 20 linhas)</option>
-            </select>
-            <p id="parecerExistingHint" style="display: none; font-size: 12px; color: var(--muted); margin-top: 8px;">
-              Parecer atual: <strong id="parecerExistingType"></strong>. Selecione um tipo diferente para gerar novo.
-            </p>
-          </div>
-          <div id="parecerResult" style="display: none;">
-            <div class="parecer-text" id="parecerText"></div>
-          </div>
-        </div>
+        <div class="parecer-text" id="parecerText"></div>
       </div>
       <div class="modal-parecer-footer">
-        <button type="button" id="parecerSolicitarBtn" class="btn primary" style="display: none;">Solicitar</button>
-        <button type="button" id="parecerCopiarBtn" class="btn" style="display: none;">Copiar</button>
-        <button type="button" id="parecerNovoBtn" class="btn" style="display: none;">Gerar novo parecer</button>
+        <button type="button" id="parecerCopiarBtn" class="btn">Copiar</button>
         <button type="button" id="parecerFecharBtn" class="btn">Fechar</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="section" id="import">
-    <h2>Importar candidatos (ZIP ou PDF)</h2>
-    <div class="card">
-      <p style="margin-bottom: 10px; color: var(--muted);">
-        Envie um ou mais arquivos: ZIP (com múltiplos PDFs), PDF individual ou vários PDFs de uma vez.
-      </p>
-      <form method="post" enctype="multipart/form-data">
-        {% csrf_token %}
-        <label for="candidates_zip">Arquivos ZIP/PDF</label>
-        <input type="file" name="candidates_zip" id="candidates_zip" accept=".zip,.pdf" multiple required />
-        <div class="actions" style="margin-top: 10px;">
-          <button class="btn primary" type="submit">Importar e analisar</button>
-        </div>
-      </form>
-      <div id="importStatus" data-status-url="{% url 'job_import_status' job.id %}" style="margin-top: 12px; min-height: 20px;">
-        {% if import_status and import_status.status == "running" %}
-          <div style="color: var(--primary);">
-            <strong>Importação em andamento:</strong> {{ import_status.processed|default:0 }}/{{ import_status.total|default:"?" }}
-            {% if import_status.errors %}
-              <span style="color: #d32f2f;">({{ import_status.errors }} erro(s))</span>
-            {% endif %}
-            {% if import_status.error_details %}
-              <ul style="margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: #d32f2f;">
-                {% for erro in import_status.error_details %}<li>{{ erro }}</li>{% endfor %}
-              </ul>
-            {% endif %}
-          </div>
-        {% elif import_status and import_status.status == "completed" %}
-          <div style="color: var(--primary);">
-            <strong>Importação concluída.</strong>
-            {% if import_status.result %}
-              <div style="margin-top: 6px; font-size: 12px; color: var(--muted);">
-                {{ import_status.result.created }} criados, {{ import_status.result.updated }} atualizados, {{ import_status.result.unchanged|default:0 }} sem alteração, {{ import_status.result.skipped }} ignorados
-                {% if import_status.result.errors %}
-                  <span style="color: #d32f2f;">, {{ import_status.result.errors }} erro(s)</span>
-                {% endif %}
-                {% if import_status.result.error_details %}
-                  <ul style="margin: 6px 0 0; padding-left: 18px; color: #d32f2f;">
-                    {% for erro in import_status.result.error_details %}<li>{{ erro }}</li>{% endfor %}
-                  </ul>
-                {% endif %}
-              </div>
-            {% endif %}
-          </div>
-        {% elif import_status and import_status.status == "error" %}
-          <div style="color: #d32f2f;">
-            <strong>Falha na importação:</strong> {{ import_status.message|default:"Erro desconhecido" }}
-          </div>
-        {% endif %}
       </div>
     </div>
   </div>

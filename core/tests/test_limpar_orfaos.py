@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.files import File
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
@@ -23,8 +24,7 @@ from core.management.commands.limpar_curriculos_orfaos import (
     _quarentena,
     encontrar_orfaos,
 )
-from core.models import Candidate, ImportJob
-from core.pdf import _save_resume_pdf
+from core.models import Candidate
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +47,8 @@ def com_curriculo(user, tmp_path, nome="0001.pdf", conteudo=b"%PDF-1.4 curriculo
     candidate = Candidate.objects.create(user=user, name="Ana", linkedin_url=f"x/{nome}")
     origem = tmp_path / nome
     origem.write_bytes(conteudo)
-    _save_resume_pdf(candidate, origem)
+    with open(origem, "rb") as f:
+        candidate.resume_pdf.save(origem.name, File(f), save=True)
     return candidate
 
 
@@ -79,31 +80,6 @@ class TestOQueNaoPodeSerTocado:
 
         assert orfaos == []
         assert len(recentes) == 1
-
-    def test_importacao_viva_aborta_o_comando(self, media, user):
-        orfao_no_disco(media)
-        ImportJob.objects.create(
-            user=user, kind=ImportJob.Kind.TALENT_POOL_IMPORT, status=ImportJob.Status.RUNNING
-        )
-
-        with pytest.raises(CommandError, match="importação"):
-            call_command("limpar_curriculos_orfaos", "--mover")
-
-        assert list(_quarentena().rglob("*.pdf")) == []
-
-    def test_job_morto_de_ontem_nao_bloqueia(self, media, user):
-        """O `RUNNING` com heartbeat velho é o job que morreu num restart — não conta."""
-        orfao_no_disco(media)
-        job = ImportJob.objects.create(
-            user=user, kind=ImportJob.Kind.TALENT_POOL_IMPORT, status=ImportJob.Status.RUNNING
-        )
-        ImportJob.objects.filter(pk=job.pk).update(
-            heartbeat_at=timezone.now() - timedelta(hours=15)
-        )
-
-        call_command("limpar_curriculos_orfaos", "--mover")
-
-        assert len(list(_quarentena().rglob("*.pdf"))) == 1
 
 
 class TestPadraoSemMover:

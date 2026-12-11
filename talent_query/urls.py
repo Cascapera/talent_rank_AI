@@ -22,6 +22,7 @@ from django.urls import include, path
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("", include("mcp_server.urls")),
     path("", include("core.urls")),
 ]
 if settings.DEBUG:

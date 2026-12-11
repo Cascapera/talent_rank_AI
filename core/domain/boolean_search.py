@@ -78,8 +78,8 @@ def build_boolean_search(
 
 
 def build_boolean_search_from(job) -> str:
-    """Atalho para quem já tem o objeto da vaga. Só lê atributos — ver
-    `job_description.build_job_description_from` para o raciocínio."""
+    """Atalho para quem já tem o objeto da vaga. Só lê atributos, então aceita qualquer
+    objeto com esses campos — sem depender do Django."""
     return build_boolean_search(
         title=job.title,
         stack=job.stack,

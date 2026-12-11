@@ -93,6 +93,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.postgres",
     "core.apps.CoreConfig",
+    "mcp_server.apps.McpServerConfig",
 ]
 
 MIDDLEWARE = [
@@ -215,22 +216,6 @@ STORAGES = {
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
-# Busca no banco de talentos: score mínimo (0-100) do pré-match vaga x candidato
-# para que o candidato seja enviado à LLM para avaliação final.
-POOL_MATCH_MIN_SCORE = int(os.getenv("POOL_MATCH_MIN_SCORE", "40"))
-
-# Timeout de cada chamada ao LLM, em SEGUNDOS (R-12).
-# Sem isso uma chamada travada segura a thread de importacao para sempre: as threads
-# sao daemon e nao tem cancelamento, entao a barra de progresso fica parada ate o
-# proximo restart do servico.
-# 180s e folgado de proposito. Um lote de 10 PDFs e a chamada mais cara do sistema, e
-# timeout curto demais transforma importacao lenta em importacao que falha - trocaria
-# um problema raro por um comum.
-# ATENCAO: o SDK do Gemini recebe este valor em MILISSEGUNDOS (types.HttpOptions.timeout
-# e documentado como "Timeout for the request in milliseconds"). A conversao acontece em
-# core/llm_extractor.py::_generate. Nao passe este numero direto para o SDK.
-LLM_TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "180"))
-
 # Token do endpoint /metrics (R-22). Vazio = endpoint aberto, que era o comportamento
 # ate aqui; preenchido = exige o token no header `X-Metrics-Token` ou em
 # `Authorization: Bearer <token>`.
@@ -252,18 +237,38 @@ USE_X_ACCEL_REDIRECT = os.getenv("USE_X_ACCEL_REDIRECT", str(not DEBUG)).lower()
 )
 PROTECTED_MEDIA_PREFIX = os.getenv("PROTECTED_MEDIA_PREFIX", "/protected-media/")
 
-# Depois de quantos segundos sem heartbeat um job RUNNING e considerado morto (R-20b).
-# As threads sao daemon: no `systemctl restart` do deploy elas somem sem rodar o
-# `finally`, e antes disso a barra de progresso girava ate o cache expirar, uma hora
-# depois.
-# 15 minutos, e o numero e generoso de proposito. O heartbeat e escrito POR LOTE, nao por
-# tempo: um lote vai ate 10 PDFs numa unica chamada ao LLM, com LLM_TIMEOUT_SECONDS de
-# 180s e ate 4 tentativas — pode passar de 12 minutos sem sinal e estar vivo. Limiar curto
-# trocaria um problema chato (barra girando a toa) por um pior: dizer que uma importacao
-# viva morreu e fazer a recrutadora reiniciar tudo, pagando o LLM duas vezes.
-IMPORT_JOB_STALE_AFTER_SECONDS = int(os.getenv("IMPORT_JOB_STALE_AFTER_SECONDS", "900"))
-
 # Auth
+# --- Conector MCP (Claude / ChatGPT) -------------------------------------------
+# Origem pública fixa (ex.: https://talentrankai.com). Vazio: vem do Host do pedido, que
+# atrás do Caddy + nginx já chega certo. Fixar evita que www e o domínio sem www virem
+# dois "servidores" diferentes para o cliente OAuth.
+MCP_PUBLIC_URL = os.getenv("MCP_PUBLIC_URL", "").strip()
+MCP_SERVER_VERSION = "1.0.0"
+# Callbacks aceitos no registro dinâmico. Termina em "/" = prefixo (o ChatGPT põe um id
+# depois); senão, igual. Loopback (http://localhost) é para clientes de desktop.
+MCP_ALLOWED_REDIRECT_URIS = [
+    u.strip()
+    for u in os.getenv(
+        "MCP_ALLOWED_REDIRECT_URIS",
+        "https://claude.ai/api/mcp/auth_callback,"
+        "https://claude.com/api/mcp/auth_callback,"
+        "https://chatgpt.com/connector_platform_oauth_redirect,"
+        "https://chatgpt.com/connector/oauth/",
+    ).split(",")
+    if u.strip()
+]
+MCP_ALLOW_LOOPBACK_REDIRECT = os.getenv("MCP_ALLOW_LOOPBACK_REDIRECT", "true").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+MCP_REGISTRATIONS_PER_HOUR = int(os.getenv("MCP_REGISTRATIONS_PER_HOUR", "30"))
+MCP_CODE_TTL_SECONDS = 300
+MCP_ACCESS_TOKEN_TTL_SECONDS = int(os.getenv("MCP_ACCESS_TOKEN_TTL_SECONDS", "3600"))
+# 90 dias: a recrutadora não precisa reconectar a cada semana. Cada refresh gira o token.
+MCP_REFRESH_TOKEN_TTL_SECONDS = int(os.getenv("MCP_REFRESH_TOKEN_TTL_SECONDS", str(90 * 86400)))
+MCP_REFRESH_REUSE_GRACE_SECONDS = 60
+
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "dashboard"
 LOGOUT_REDIRECT_URL = "home"
