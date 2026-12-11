@@ -8,7 +8,6 @@ redireciona, POST inválido renderiza com os erros.
 import pytest
 from django.urls import reverse
 
-
 pytestmark = pytest.mark.django_db
 
 
