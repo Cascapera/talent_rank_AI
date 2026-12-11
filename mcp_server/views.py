@@ -204,11 +204,11 @@ def _handle(message, token, request):
     return _error(msg_id, -32601, f"Método não suportado: {method}")
 
 
-@csrf_exempt
 def _is_initialize(corpo) -> bool:
     return isinstance(corpo, dict) and corpo.get("method") == "initialize"
 
 
+@csrf_exempt
 @cors
 def mcp(request):
     if request.method != "POST":
