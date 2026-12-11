@@ -399,7 +399,7 @@ def listar_vagas(ctx: Context, args: dict) -> dict:
     if cargo:
         qs = qs.filter(_contains("title", cargo))
     limite, _ = _limit(args, 50, 100)
-    qs = qs.annotate(total=Count("candidate_links")).order_by("-created_at")
+    qs = qs.annotate(total=Count("candidate_links")).order_by("-created_at", "-id")
     vagas = [_job_summary(job, job.total) for job in qs[:limite]]
     return {"total": len(vagas), "vagas": vagas}
 
