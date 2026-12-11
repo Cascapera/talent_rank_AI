@@ -1,0 +1,158 @@
+{# Como usar as ferramentas do conector, em seções que abrem e fecham (<details>). #}
+<div class="card manual">
+  <h2 style="margin-top: 0; font-size: 18px;">Como usar as ferramentas</h2>
+  <p class="manual-intro">Clique em um tópico para abrir. Os exemplos em azul podem ser copiados e colados no ChatGPT ou no Claude.</p>
+
+  <details>
+    <summary>1. Ver e listar vagas</summary>
+    <div class="manual-body">
+      <p>Lista de 10 em 10 e filtra por palavra-chave, cargo e status.</p>
+      <div class="prompt">Liste minhas vagas abertas</div>
+      <div class="prompt">Tem alguma vaga com Python?</div>
+      <div class="prompt">Mostre a vaga Nº 12</div>
+      <p class="muted">A vaga vem resumida: cargo, status, senioridade, stack, local, idioma, requisitos, busca booleana e quantos candidatos há em cada etapa.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>2. Criar vaga</summary>
+    <div class="manual-body">
+      <p>Cole a descrição inteira da vaga junto do pedido:</p>
+      <div class="prompt">Crie esta vaga:
+[cole aqui a descrição completa]</div>
+      <ol>
+        <li>A IA separa cargo, senioridade, stack, local, idioma, obrigatórios, desejáveis e o que não quer.</li>
+        <li>Se faltar algo, pergunta se você quer completar. Pode responder ou dizer que não.</li>
+        <li>Mostra um <strong>resumo</strong> antes de criar e oferece uma busca booleana para o LinkedIn.</li>
+        <li>A vaga só é criada depois do seu <strong>ok</strong>, e a IA devolve o número dela.</li>
+      </ol>
+    </div>
+  </details>
+
+  <details>
+    <summary>3. Alterar vaga</summary>
+    <div class="manual-body">
+      <div class="prompt">Na vaga Nº 12, troque a senioridade para Sênior e acrescente Docker nos desejáveis</div>
+      <p>A IA mostra o <strong>antes → depois</strong> e só grava quando você confirmar.</p>
+      <p>Status da vaga: <strong>Aberta</strong>, <strong>Busca feita</strong>, <strong>Candidatos enviados</strong>, <strong>Vaga finalizada</strong>.</p>
+      <p class="tip">Única exceção: ao terminar uma busca numa vaga <strong>Aberta</strong>, ela muda sozinha para <strong>Busca feita</strong>.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>4. Buscar candidatos no LinkedIn</summary>
+    <div class="manual-body">
+      <div class="prompt">Busque candidatos para a vaga Nº 12</div>
+      <ol>
+        <li>A IA lê a vaga.</li>
+        <li>Procura no <strong>banco de talentos</strong> quem já combina e <strong>pergunta</strong> antes de colocar alguém do banco na vaga.</li>
+        <li>Confere os perfis do LinkedIn em lotes de <strong>25</strong>. Quem já está <strong>nesta vaga</strong> é pulado; quem está em outra vaga pode entrar nesta.</li>
+        <li>Cadastra cada perfil novo com <strong>nota</strong> e uma justificativa curta.</li>
+        <li>No fim, muda a vaga para <strong>Busca feita</strong>.</li>
+      </ol>
+      <div class="warn">
+        <strong>Sobre o LinkedIn:</strong> numa conversa comum a IA não entra na sua conta do LinkedIn. Há dois jeitos:
+        <ul>
+          <li><strong>Modo agente</strong> do ChatGPT, se o seu plano tiver: ele navega num navegador próprio. Quando o LinkedIn pedir login, assuma o controle e entre você. Nunca passe sua senha na conversa.</li>
+          <li><strong>Colar os perfis:</strong> copie os links e o texto dos perfis da busca do LinkedIn ou do Recruiter e cole na conversa.</li>
+        </ul>
+      </div>
+      <p class="tip">Mande sempre o <strong>link do perfil</strong> (<code>linkedin.com/in/nome</code>): é por ele que o site reconhece quem já está cadastrado. Links do Recruiter que começam com <code>/in/ACoA…</code> às vezes não batem com o mesmo perfil.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>5. Banco de talentos</summary>
+    <div class="manual-body">
+      <div class="prompt">Procure no banco candidatos com React e inglês avançado</div>
+      <div class="prompt">Quem do banco serve para a vaga Nº 12?</div>
+      <div class="prompt">Mostre o candidato 345</div>
+      <p>A busca no banco vem de 50 em 50. Para colocar alguém do banco numa vaga, a IA pergunta antes. O candidato mostra o perfil completo e em quais vagas já está.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>6. Acompanhar candidatos da vaga</summary>
+    <div class="manual-body">
+      <div class="prompt">Quem está na vaga Nº 12?</div>
+      <div class="prompt">Quem está em entrevista na vaga Nº 12?</div>
+      <div class="prompt">Mova a Ana Souza para Entrevista técnica na vaga Nº 12</div>
+      <p>A lista vem de 10 em 10. Para mudar <strong>etapa</strong>, <strong>nota</strong> ou <strong>justificativa</strong>, a IA mostra o antes → depois e só grava com sua confirmação.</p>
+      <p class="muted">Etapas: Primeiro contato → Respondeu → Entrevista → Entrevista técnica → Enviado para gestor → Candidato pronto → Enviado para cliente → Contratado. Ao marcar <strong>Candidato pronto</strong>, o site grava a data sozinho.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>7. Parecer</summary>
+    <div class="manual-body">
+      <div class="prompt">Escreva um parecer completo da Ana Souza para a vaga Nº 12</div>
+      <table class="table">
+        <thead><tr><th>Tipo</th><th>Tamanho</th></tr></thead>
+        <tbody>
+          <tr><td>Resumido</td><td>1 parágrafo</td></tr>
+          <tr><td>Completo</td><td>2 parágrafos</td></tr>
+          <tr><td>Robusto</td><td>4 parágrafos</td></tr>
+        </tbody>
+      </table>
+      <p>A IA escreve, mostra o texto <strong>inteiro</strong>, ajusta o que você pedir e só grava depois que você aprovar. Na página da vaga, o parecer fica no botão <strong>Ver parecer</strong> do candidato.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>8. Como a nota é dada</summary>
+    <div class="manual-body">
+      <p>Nota de 0 a 100, dada pela IA com o mesmo critério sempre, olhando as 3 últimas experiências:</p>
+      <table class="table">
+        <thead><tr><th>Critério</th><th>Peso</th></tr></thead>
+        <tbody>
+          <tr><td>Skills da vaga</td><td>40%</td></tr>
+          <tr><td>Tecnologias</td><td>35%</td></tr>
+          <tr><td>Experiência</td><td>25%</td></tr>
+        </tbody>
+      </table>
+      <table class="table">
+        <thead><tr><th>Senioridade</th><th>Anos de experiência</th></tr></thead>
+        <tbody>
+          <tr><td>Trainee</td><td>0–1</td></tr>
+          <tr><td>Júnior</td><td>1–2</td></tr>
+          <tr><td>Pleno</td><td>2–5</td></tr>
+          <tr><td>Sênior</td><td>5–8</td></tr>
+          <tr><td>Especialista</td><td>8+</td></tr>
+        </tbody>
+      </table>
+      <p class="tip">Se o candidato já está na vaga com nota, um novo cadastro <strong>não muda a nota</strong>: só atualiza dados do perfil que mudaram. Para mudar a nota, peça diretamente.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>9. O que a IA faz sozinha e o que confirma</summary>
+    <div class="manual-body">
+      <table class="table">
+        <thead><tr><th>Faz sozinha</th><th>Pergunta antes</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>
+              <ul>
+                <li>Ler vagas e candidatos</li>
+                <li>Conferir quem já está na vaga</li>
+                <li>Cadastrar candidatos novos da busca com nota</li>
+                <li>Mudar a vaga de Aberta para Busca feita ao terminar a busca</li>
+              </ul>
+            </td>
+            <td>
+              <ul>
+                <li>Criar vaga (mostra o resumo)</li>
+                <li>Alterar vaga (mostra o antes → depois)</li>
+                <li>Colocar alguém do banco numa vaga</li>
+                <li>Mudar etapa, nota ou justificativa</li>
+                <li>Gravar parecer (mostra o texto)</li>
+              </ul>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted">A IA não apaga vagas nem candidatos; isso continua só pelo site.</p>
+    </div>
+  </details>
+
+</div>

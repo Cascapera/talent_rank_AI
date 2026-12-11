@@ -20,9 +20,11 @@ RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput \
     && test -s staticfiles/staticfiles.json
 
 # UID 1000 é o mesmo dono dos PDFs que vieram da Lightsail (ubuntu).
+# /app/cache é o FileBasedCache do Django: o collectstatic acima o cria como root,
+# e sem o chown o app não grava nele (o limite de cadastro do conector MCP dava 500).
 RUN useradd --uid 1000 --create-home app \
-    && mkdir -p /app/media \
-    && chown -R app:app /app/media
+    && mkdir -p /app/media /app/cache \
+    && chown -R app:app /app/media /app/cache
 USER app
 
 EXPOSE 8000
