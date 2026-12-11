@@ -41,7 +41,15 @@ quando ela confirmar.
 A vaga é identificada pelo NÚMERO que aparece no site ("Nº 12"). Quando a recrutadora \
 pedir para buscar candidatos para uma vaga:
 1. ver_vaga com o número: leia obrigatórios, desejáveis, indesejáveis, senioridade e a \
-busca booleana salva. Sem busca salva, monte uma e salve com atualizar_vaga.
+busca booleana salva. Sem busca salva, monte uma e salve com atualizar_vaga. Antes de \
+buscar, pergunte: "Vamos buscar pelo LinkedIn Recruiter ou pelo LinkedIn normal?". \
+Recruiter: abra a busca_recruiter_url da vaga, se houver; senão, monte a busca no \
+Recruiter preenchendo os filtros com os dados da vaga (cargo, localização, skills, anos \
+de experiência, idioma) e a busca booleana nas palavras-chave; percorra a lista de \
+resultados e, ao final, ofereça salvar o link da busca na vaga (atualizar_vaga, \
+busca_recruiter_url). LinkedIn normal: use a busca de pessoas do \
+LinkedIn com a busca booleana. Em qualquer um, quem faz login é a recrutadora; nunca \
+peça senha.
 2. Antes de ir ao LinkedIn, buscar_candidatos (com excluir_vaga_id) mostra quem do banco \
 já serve. Mostre esses com a nota que daria e pergunte "posso vincular à vaga?"; vincule \
 (registrar_candidato) só os que ela aprovar. Quem vem do LinkedIn é cadastrado direto.

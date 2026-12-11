@@ -103,6 +103,7 @@ class JobForm(forms.ModelForm):
             "nice_to_have",
             "undesirable",
             "boolean_search",
+            "recruiter_url",
             "notes",
             "status",
         )
@@ -122,6 +123,7 @@ class JobForm(forms.ModelForm):
             "nice_to_have": "Skills desejáveis",
             "undesirable": "Não desejáveis",
             "boolean_search": "Busca booleana",
+            "recruiter_url": "Link da busca no LinkedIn Recruiter",
             "notes": "Observações internas",
             "status": "Status",
         }
@@ -131,6 +133,9 @@ class JobForm(forms.ModelForm):
             "nice_to_have": forms.Textarea(attrs={"rows": 3, "placeholder": "Separe por vírgula"}),
             "undesirable": forms.Textarea(attrs={"rows": 3, "placeholder": "Separe por vírgula"}),
             "boolean_search": forms.Textarea(attrs={"rows": 3}),
+            "recruiter_url": forms.URLInput(
+                attrs={"placeholder": "https://www.linkedin.com/talent/..."}
+            ),
             "notes": forms.Textarea(attrs={"rows": 3}),
             "salary_min": forms.NumberInput(attrs={"min": 0}),
             "salary_max": forms.NumberInput(attrs={"min": 0}),

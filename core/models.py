@@ -77,6 +77,9 @@ class Job(models.Model):
     nice_to_have = models.TextField(blank=True)
     undesirable = models.TextField(blank=True)
     boolean_search = models.TextField(blank=True)
+    # Link da busca ou do projeto salvo no LinkedIn Recruiter: a IA abre este link em vez
+    # de montar uma busca nova quando a recrutadora escolhe buscar pelo Recruiter.
+    recruiter_url = models.URLField(max_length=500, blank=True)
     notes = models.TextField(blank=True)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.OPEN)
     created_at = models.DateTimeField(auto_now_add=True)
