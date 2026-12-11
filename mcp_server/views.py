@@ -44,10 +44,13 @@ pedir para buscar candidatos para uma vaga:
 busca booleana salva. Sem busca salva, monte uma e salve com atualizar_vaga.
 2. Antes de ir ao LinkedIn, buscar_candidatos (com excluir_vaga_id) mostra quem do banco \
 já serve.
-3. Para cada lote de perfis encontrados no LinkedIn, chame verificar_candidatos com as \
-URLs e a vaga ANTES de analisar: pule quem já está na vaga, não gaste análise com ele.
+3. Trabalhe em lotes de até 25 perfis do LinkedIn, no ritmo de uma pessoa: muita \
+navegação de uma vez chama a atenção do LinkedIn. Para cada lote, chame \
+verificar_candidatos com as URLs e a vaga ANTES de abrir os perfis: pule quem vier com \
+acao=PULAR (já está nesta vaga). Quem está só em outras vagas pode e deve ser analisado \
+para esta.
 4. Para cada candidato aderente, registrar_candidato com vaga_id, nota e justificativa. \
-Use a URL do perfil aberto (linkedin.com/in/...), nunca a da página de busca. \
+Use a URL do perfil aberto (linkedin.com/in/...), nunca a da página de busca.
 5. Ao terminar de cadastrar os candidatos da busca, se a vaga estiver OPEN, mude para \
 SEARCH_DONE (atualizar_vaga) sem perguntar.
 

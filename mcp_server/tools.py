@@ -130,6 +130,9 @@ def _as_text(value) -> str:
 
 
 POR_PAGINA = 10
+# Perfis do LinkedIn por lote: pouco de cada vez, para a busca no LinkedIn da recrutadora
+# andar no ritmo de uma pessoa e não chamar a atenção da plataforma.
+LOTE_LINKEDIN = 25
 
 
 def _limit(args: dict, padrao: int, maximo: int) -> tuple[int, int]:
@@ -527,50 +530,59 @@ def listar_candidatos_da_vaga(ctx: Context, args: dict) -> dict:
 @tool(
     "verificar_candidatos",
     "Verificar candidatos",
-    "Confere, ANTES de analisar ou cadastrar, quais perfis do LinkedIn já estão no banco "
-    "de talentos e se já estão na vaga. Mande as URLs de perfil (linkedin.com/in/...) de "
-    "um lote de uma vez. Pule quem já está na vaga.",
+    "Confere, ANTES de abrir e analisar os perfis, quais já estão NESTA vaga. Mande as "
+    "URLs de perfil (linkedin.com/in/...) de um lote de até 25 e o número da vaga. Quem "
+    "já está na vaga vem com acao=PULAR. Quem está só em outras vagas vem com "
+    "acao=ANALISAR: a mesma pessoa pode participar de várias vagas, então analise e "
+    "cadastre normalmente.",
     {
+        "vaga_id": VAGA_ID,
         "linkedin_urls": {
             "type": "array",
             "items": {"type": "string"},
             "minItems": 1,
-            "maxItems": 100,
-            "description": "URLs de perfil do LinkedIn.",
+            "maxItems": LOTE_LINKEDIN,
+            "description": f"URLs de perfil do LinkedIn, até {LOTE_LINKEDIN} por vez.",
         },
-        "vaga_id": {**VAGA_ID, "description": "Opcional: diz se cada um já está nesta vaga."},
     },
-    required=("linkedin_urls",),
+    required=("vaga_id", "linkedin_urls"),
     read_only=True,
 )
 def verificar_candidatos(ctx: Context, args: dict) -> dict:
-    job = _job(ctx, args["vaga_id"]) if args.get("vaga_id") else None
+    job = _job(ctx, args["vaga_id"])
+    urls = args["linkedin_urls"]
+    if not isinstance(urls, list):
+        raise ToolError("linkedin_urls deve ser uma lista.")
+    if len(urls) > LOTE_LINKEDIN:
+        raise ToolError(
+            f"Mande no máximo {LOTE_LINKEDIN} perfis por vez — lotes pequenos, no ritmo de "
+            "uma pessoa, para não chamar a atenção do LinkedIn."
+        )
     visiveis = visible_candidates(ctx.user)
     resultado = []
-    for url in args["linkedin_urls"][:100]:
-        candidate = find_by_linkedin(visiveis, url)
-        item = {"linkedin_url": canonical_linkedin_url(url), "ja_no_banco": candidate is not None}
+    for url in urls:
+        candidate = find_by_linkedin(visiveis, str(url))
+        item = {"linkedin_url": canonical_linkedin_url(str(url))}
+        links = []
         if candidate is not None:
             links = list(candidate.job_links.filter(job__user=ctx.user).select_related("job"))
-            item.update(
-                {
-                    "candidato_id": candidate.id,
-                    "nome": candidate.name,
-                    "vagas": [_link_info(link) for link in links],
-                }
-            )
-            if job is not None:
-                item["ja_na_vaga"] = any(link.job_id == job.id for link in links)
-        elif job is not None:
-            item["ja_na_vaga"] = False
+            item.update({"candidato_id": candidate.id, "nome": candidate.name})
+        na_vaga = next((link for link in links if link.job_id == job.id), None)
+        item["ja_na_vaga"] = na_vaga is not None
+        item["acao"] = "PULAR" if na_vaga is not None else "ANALISAR"
+        if na_vaga is not None:
+            item["nesta_vaga"] = _link_info(na_vaga)
+        outras = [_link_info(link) for link in links if link.job_id != job.id]
+        if outras:
+            item["outras_vagas"] = outras
         resultado.append(item)
-    resumo = {
+    return {
+        "numero_vaga": job.id,
         "total": len(resultado),
-        "novos": sum(1 for r in resultado if not r["ja_no_banco"]),
+        "pular": sum(1 for r in resultado if r["acao"] == "PULAR"),
+        "analisar": sum(1 for r in resultado if r["acao"] == "ANALISAR"),
+        "perfis": resultado,
     }
-    if job is not None:
-        resumo["ja_na_vaga"] = sum(1 for r in resultado if r.get("ja_na_vaga"))
-    return {**resumo, "perfis": resultado}
 
 
 @tool(

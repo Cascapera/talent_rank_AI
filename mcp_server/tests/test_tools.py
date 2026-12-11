@@ -255,3 +255,50 @@ def test_filtro_por_etapa_e_opcional(user, vaga_com_25):
     r = call(user, "listar_candidatos_da_vaga", vaga_id=vaga_com_25.id, etapa="ENTREVISTA")
     assert r["total"] == 5
     assert {c["etapa"] for c in r["candidatos"]} == {"ENTREVISTA"}
+
+
+# --- verificar_candidatos ---------------------------------------------------------
+
+
+def test_so_pula_quem_ja_esta_na_mesma_vaga(user):
+    from core.models import Candidate, CandidateJob
+
+    vaga = Job.objects.create(user=user, title="Dev")
+    outra_vaga = Job.objects.create(user=user, title="QA")
+    na_vaga = Candidate.objects.create(
+        user=user, name="Ana", linkedin_url="https://www.linkedin.com/in/ana-souza/"
+    )
+    so_em_outra = Candidate.objects.create(
+        user=user, name="Bia", linkedin_url="https://linkedin.com/in/bia"
+    )
+    CandidateJob.objects.create(job=vaga, candidate=na_vaga, adherence_score=80)
+    CandidateJob.objects.create(job=outra_vaga, candidate=so_em_outra, adherence_score=70)
+
+    r = call(
+        user,
+        "verificar_candidatos",
+        vaga_id=vaga.id,
+        linkedin_urls=[
+            "br.linkedin.com/in/Ana-Souza?trk=busca",  # mesma Ana, escrita diferente
+            "https://www.linkedin.com/in/bia/",
+            "https://www.linkedin.com/in/carlos",
+        ],
+    )
+    ana, bia, carlos = r["perfis"]
+    assert (r["pular"], r["analisar"]) == (1, 2)
+    assert ana["acao"] == "PULAR" and ana["nesta_vaga"]["nota"] == 80
+    assert bia["acao"] == "ANALISAR" and bia["outras_vagas"][0]["numero_vaga"] == outra_vaga.id
+    assert carlos["acao"] == "ANALISAR" and "candidato_id" not in carlos
+    assert carlos["linkedin_url"] == "https://www.linkedin.com/in/carlos"
+
+
+def test_lote_de_no_maximo_25(user):
+    from mcp_server.tools import ToolError
+
+    vaga = Job.objects.create(user=user, title="Dev")
+    urls = [f"https://www.linkedin.com/in/p{i}" for i in range(26)]
+    with pytest.raises(ToolError, match="25"):
+        call(user, "verificar_candidatos", vaga_id=vaga.id, linkedin_urls=urls)
+    assert (
+        call(user, "verificar_candidatos", vaga_id=vaga.id, linkedin_urls=urls[:25])["total"] == 25
+    )
