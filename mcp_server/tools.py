@@ -129,6 +129,9 @@ def _as_text(value) -> str:
     return str(value).strip()
 
 
+POR_PAGINA = 10
+
+
 def _limit(args: dict, padrao: int, maximo: int) -> tuple[int, int]:
     limite = args.get("limite") or padrao
     deslocamento = args.get("deslocamento") or 0
@@ -483,18 +486,17 @@ def atualizar_vaga(ctx: Context, args: dict) -> dict:
 @tool(
     "listar_candidatos_da_vaga",
     "Listar candidatos da vaga",
-    "Candidatos já vinculados a uma vaga, da maior nota para a menor, com etapa e "
-    "LinkedIn. Use para saber quem já está na vaga.",
+    "Candidatos já vinculados a uma vaga, da maior nota para a menor, 10 por página, com "
+    "nota, justificativa, etapa e LinkedIn. Filtro opcional por etapa. Para ver mais, peça "
+    "a página seguinte (`pagina`) só se a recrutadora quiser.",
     {
         "vaga_id": VAGA_ID,
         "etapa": {
             "type": "string",
             "enum": PIPELINE,
-            "description": f"Filtra pela etapa: {_PIPELINE_TXT}.",
+            "description": f"Opcional: só quem está nesta etapa. {_PIPELINE_TXT}.",
         },
-        "nota_minima": {"type": "integer", "minimum": 0, "maximum": 100},
-        "limite": {"type": "integer", "minimum": 1, "maximum": 200},
-        "deslocamento": {"type": "integer", "minimum": 0, "description": "Para paginar."},
+        "pagina": {"type": "integer", "minimum": 1, "description": "Página, a partir de 1."},
     },
     required=("vaga_id",),
     read_only=True,
@@ -504,16 +506,22 @@ def listar_candidatos_da_vaga(ctx: Context, args: dict) -> dict:
     links = job.candidate_links.select_related("candidate", "job")
     if args.get("etapa"):
         links = links.filter(pipeline_status=args["etapa"])
-    if args.get("nota_minima") is not None:
-        links = links.filter(adherence_score__gte=args["nota_minima"])
     total = links.count()
-    limite, desloc = _limit(args, 50, 200)
-    links = links.order_by(F("adherence_score").desc(nulls_last=True), "-updated_at")
+    total_paginas = max(1, -(-total // POR_PAGINA))
+    pagina = min(max(1, int(args.get("pagina") or 1)), total_paginas)
+    inicio = (pagina - 1) * POR_PAGINA
+    links = links.order_by(F("adherence_score").desc(nulls_last=True), "-updated_at", "-id")
     itens = [
         {**_candidate_summary(link.candidate), **_link_info(link)}
-        for link in links[desloc : desloc + limite]
+        for link in links[inicio : inicio + POR_PAGINA]
     ]
-    return {"numero_vaga": job.id, "total": total, "candidatos": itens}
+    return {
+        "numero_vaga": job.id,
+        "total": total,
+        "pagina": pagina,
+        "total_paginas": total_paginas,
+        "candidatos": itens,
+    }
 
 
 @tool(

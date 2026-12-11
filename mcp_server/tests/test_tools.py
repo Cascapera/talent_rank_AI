@@ -220,3 +220,38 @@ def test_atualizar_vaga_de_outra_recrutadora(user, django_user_model):
     with pytest.raises(ToolError):
         call(user, "atualizar_vaga", vaga_id=job.id, status="CLOSED")
     assert Job.objects.get(id=job.id).status == Job.Status.OPEN
+
+
+# --- listar_candidatos_da_vaga ----------------------------------------------------
+
+
+@pytest.fixture
+def vaga_com_25(user):
+    from core.models import Candidate, CandidateJob
+
+    job = Job.objects.create(user=user, title="Dev")
+    for i in range(25):
+        c = Candidate.objects.create(user=user, name=f"C{i}", linkedin_url=f"https://x/{i}")
+        CandidateJob.objects.create(
+            job=job,
+            candidate=c,
+            adherence_score=i * 4,
+            pipeline_status="ENTREVISTA" if i % 5 == 0 else "",
+        )
+    return job
+
+
+def test_lista_de_10_em_10_pela_maior_nota(user, vaga_com_25):
+    p1 = call(user, "listar_candidatos_da_vaga", vaga_id=vaga_com_25.id)
+    assert (p1["total"], p1["pagina"], p1["total_paginas"]) == (25, 1, 3)
+    assert [c["nota"] for c in p1["candidatos"]] == [96, 92, 88, 84, 80, 76, 72, 68, 64, 60]
+    p3 = call(user, "listar_candidatos_da_vaga", vaga_id=vaga_com_25.id, pagina=3)
+    assert len(p3["candidatos"]) == 5
+    # Página além do fim cai na última em vez de vir vazia.
+    assert call(user, "listar_candidatos_da_vaga", vaga_id=vaga_com_25.id, pagina=9)["pagina"] == 3
+
+
+def test_filtro_por_etapa_e_opcional(user, vaga_com_25):
+    r = call(user, "listar_candidatos_da_vaga", vaga_id=vaga_com_25.id, etapa="ENTREVISTA")
+    assert r["total"] == 5
+    assert {c["etapa"] for c in r["candidatos"]} == {"ENTREVISTA"}
