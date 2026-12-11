@@ -25,7 +25,7 @@ class TestMetricsSemToken:
     def test_devolve_formato_prometheus(self, client):
         response = client.get(reverse("metrics"))
         assert response["Content-Type"].startswith("text/plain")
-        assert b"vacancy_candidate_imports_total" in response.content
+        assert b"python_info" in response.content
 
 
 class TestMetricsComToken:
@@ -35,7 +35,7 @@ class TestMetricsComToken:
     def test_sem_header_da_401(self, client):
         response = client.get(reverse("metrics"))
         assert response.status_code == 401
-        assert b"vacancy_candidate_imports_total" not in response.content
+        assert b"python_info" not in response.content
 
     @override_settings(METRICS_TOKEN="s3cr3t")
     def test_token_errado_da_401(self, client):
@@ -46,7 +46,7 @@ class TestMetricsComToken:
     def test_header_x_metrics_token_da_200(self, client):
         response = client.get(reverse("metrics"), headers={"x-metrics-token": "s3cr3t"})
         assert response.status_code == 200
-        assert b"vacancy_candidate_imports_total" in response.content
+        assert b"python_info" in response.content
 
     @override_settings(METRICS_TOKEN="s3cr3t")
     def test_authorization_bearer_da_200(self, client):

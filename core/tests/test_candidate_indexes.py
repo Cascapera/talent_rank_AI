@@ -14,7 +14,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.models.functions import Upper
 
 from core.models import Candidate
-from core.services.candidate_import import _find_candidate
+from core.services.candidates import find_by_linkedin
 
 INDEX_NAME = "core_candidate_linkedin_upper"
 
@@ -92,8 +92,8 @@ class TestBuscaContinuaIgual:
         candidato = Candidate.objects.create(
             user=user, name="Fulano", linkedin_url="https://linkedin.com/in/Fulano"
         )
-        achado = _find_candidate(
-            "https://LINKEDIN.com/in/FULANO", user_id=user.id, shared_pool=False
+        achado = find_by_linkedin(
+            Candidate.objects.filter(user=user), "https://LINKEDIN.com/in/FULANO"
         )
         assert achado == candidato
 
@@ -101,4 +101,7 @@ class TestBuscaContinuaIgual:
         Candidate.objects.create(
             user=user, name="Fulano", linkedin_url="https://linkedin.com/in/fulano"
         )
-        assert _find_candidate("https://linkedin.com/in/outro", user.id, False) is None
+        assert (
+            find_by_linkedin(Candidate.objects.filter(user=user), "https://linkedin.com/in/outro")
+            is None
+        )

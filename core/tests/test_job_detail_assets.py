@@ -24,9 +24,8 @@ class TestArquivoEstatico:
     def test_tem_o_codigo_que_saiu_do_template(self):
         conteudo = CAMINHO_JS.read_text(encoding="utf-8")
         # Um marco de cada bloco funcional que estava inline.
-        assert "data-status-url" in conteudo, "poll da importacao"
         assert "data-candidate-job-id" in conteudo, "troca de status do candidato"
-        assert "parecer" in conteudo, "geracao de parecer"
+        assert "parecer" in conteudo, "visualizacao do parecer"
 
 
 class TestTemplate:

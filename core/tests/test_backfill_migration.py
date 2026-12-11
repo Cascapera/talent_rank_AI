@@ -22,9 +22,9 @@ from pathlib import Path
 import pytest
 from django.apps import apps as global_apps
 from django.contrib.auth import get_user_model
+from django.core.files import File
 
 from core.models import Candidate
-from core.pdf import _save_resume_pdf
 
 pytestmark = pytest.mark.django_db
 
@@ -45,7 +45,8 @@ def com_curriculo(user, tmp_path, conteudo=PDF, nome="0001.pdf"):
     candidate = Candidate.objects.create(user=user, name="Ana", linkedin_url=f"x/{nome}")
     origem = tmp_path / nome
     origem.write_bytes(conteudo)
-    _save_resume_pdf(candidate, origem)
+    with open(origem, "rb") as f:
+        candidate.resume_pdf.save(origem.name, File(f), save=True)
     return candidate
 
 
