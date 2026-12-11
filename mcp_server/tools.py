@@ -133,6 +133,8 @@ POR_PAGINA = 10
 # Perfis do LinkedIn por lote: pouco de cada vez, para a busca no LinkedIn da recrutadora
 # andar no ritmo de uma pessoa e não chamar a atenção da plataforma.
 LOTE_LINKEDIN = 25
+# O banco de talentos é do site, sem LinkedIn no meio: a página pode ser maior.
+POR_PAGINA_BANCO = 50
 
 
 def _limit(args: dict, padrao: int, maximo: int) -> tuple[int, int]:
@@ -590,7 +592,10 @@ def verificar_candidatos(ctx: Context, args: dict) -> dict:
     "Buscar no banco de talentos",
     "Procura no banco de talentos do site por palavras (nome, cargo, empresa, skills, "
     "tecnologias, resumo — todas as palavras precisam aparecer), local e senioridade. "
-    "Use para achar no banco gente que serve para uma vaga antes de ir ao LinkedIn.",
+    "Use para achar no banco gente que serve para uma vaga antes de ir ao LinkedIn. "
+    f"{POR_PAGINA_BANCO} por página; peça a seguinte (`pagina`) se precisar. Quem servir "
+    "do banco NÃO é vinculado direto: mostre os nomes com a nota que daria e pergunte "
+    "'posso vincular à vaga?'; só então use registrar_candidato.",
     {
         "texto": _texto("Palavras, ex.: 'python django aws'."),
         "localizacao": _texto("Trecho do local."),
@@ -599,8 +604,7 @@ def verificar_candidatos(ctx: Context, args: dict) -> dict:
             **VAGA_ID,
             "description": "Deixa de fora quem já está nesta vaga.",
         },
-        "limite": {"type": "integer", "minimum": 1, "maximum": 100},
-        "deslocamento": {"type": "integer", "minimum": 0},
+        "pagina": {"type": "integer", "minimum": 1, "description": "Página, a partir de 1."},
     },
     read_only=True,
 )
@@ -624,9 +628,11 @@ def buscar_candidatos(ctx: Context, args: dict) -> dict:
         job = _job(ctx, args["excluir_vaga_id"])
         qs = qs.exclude(job_links__job=job)
     total = qs.count()
-    limite, desloc = _limit(args, 30, 100)
+    total_paginas = max(1, -(-total // POR_PAGINA_BANCO))
+    pagina = min(max(1, int(args.get("pagina") or 1)), total_paginas)
+    inicio = (pagina - 1) * POR_PAGINA_BANCO
     itens = []
-    for c in qs.order_by("-updated_at")[desloc : desloc + limite]:
+    for c in qs.order_by("-updated_at", "-id")[inicio : inicio + POR_PAGINA_BANCO]:
         itens.append(
             {
                 **_candidate_summary(c),
@@ -635,7 +641,12 @@ def buscar_candidatos(ctx: Context, args: dict) -> dict:
                 "anos_experiencia": _decimal(c.experience_time),
             }
         )
-    return {"total": total, "candidatos": itens}
+    return {
+        "total": total,
+        "pagina": pagina,
+        "total_paginas": total_paginas,
+        "candidatos": itens,
+    }
 
 
 @tool(

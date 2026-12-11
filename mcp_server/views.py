@@ -43,7 +43,8 @@ pedir para buscar candidatos para uma vaga:
 1. ver_vaga com o número: leia obrigatórios, desejáveis, indesejáveis, senioridade e a \
 busca booleana salva. Sem busca salva, monte uma e salve com atualizar_vaga.
 2. Antes de ir ao LinkedIn, buscar_candidatos (com excluir_vaga_id) mostra quem do banco \
-já serve.
+já serve. Mostre esses com a nota que daria e pergunte "posso vincular à vaga?"; vincule \
+(registrar_candidato) só os que ela aprovar. Quem vem do LinkedIn é cadastrado direto.
 3. Trabalhe em lotes de até 25 perfis do LinkedIn, no ritmo de uma pessoa: muita \
 navegação de uma vez chama a atenção do LinkedIn. Para cada lote, chame \
 verificar_candidatos com as URLs e a vaga ANTES de abrir os perfis: pule quem vier com \

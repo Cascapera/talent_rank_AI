@@ -302,3 +302,29 @@ def test_lote_de_no_maximo_25(user):
     assert (
         call(user, "verificar_candidatos", vaga_id=vaga.id, linkedin_urls=urls[:25])["total"] == 25
     )
+
+
+# --- buscar_candidatos ------------------------------------------------------------
+
+
+def test_banco_de_50_em_50_e_deixa_de_fora_quem_ja_esta_na_vaga(user):
+    from core.models import Candidate, CandidateJob
+
+    vaga = Job.objects.create(user=user, title="Dev")
+    for i in range(60):
+        c = Candidate.objects.create(
+            user=user,
+            name=f"C{i}",
+            linkedin_url=f"https://www.linkedin.com/in/c{i}",
+            skills="Python, Django" if i % 2 else "Java",
+        )
+        if i < 4:
+            CandidateJob.objects.create(job=vaga, candidate=c)
+
+    tudo = call(user, "buscar_candidatos")
+    assert (tudo["total"], tudo["total_paginas"], len(tudo["candidatos"])) == (60, 2, 50)
+    assert len(call(user, "buscar_candidatos", pagina=2)["candidatos"]) == 10
+
+    python = call(user, "buscar_candidatos", texto="python django", excluir_vaga_id=vaga.id)
+    # 30 têm Python e Django; 2 deles (C1, C3) já estão na vaga.
+    assert python["total"] == 28
