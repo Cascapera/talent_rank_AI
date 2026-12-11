@@ -173,30 +173,43 @@ def _job_summary(job: Job, total: int | None = None) -> dict:
     }
 
 
+# A descrição vai cortada: a LLM precisa do contexto, não do texto inteiro (está no site).
+_RESUMO_MAX = 600
+
+
 def _job_full(ctx: Context, job: Job) -> dict:
+    """A vaga como a LLM precisa para buscar e dar nota — o resto a recrutadora vê no site.
+
+    Ficam de fora de propósito salário, prazo, prioridade, contrato, área e observações:
+    não mudam a avaliação de um candidato, e cada campo a mais é texto que a LLM carrega
+    em toda a conversa. O `url` leva ao resto.
+    """
     por_status = dict(
         job.candidate_links.values_list("pipeline_status").annotate(n=Count("id")).order_by()
     )
+    resumo = job.summary or ""
+    if len(resumo) > _RESUMO_MAX:
+        resumo = resumo[:_RESUMO_MAX].rsplit(" ", 1)[0] + "…"
     return {
-        **_job_summary(job, sum(por_status.values())),
-        "url": _job_url(ctx, job),
-        "resumo": job.summary,
+        "numero": job.id,
+        "titulo": job.title,
+        "status": job.status,
+        "status_descricao": job.get_status_display(),
+        "senioridade": job.seniority,
         "stack": job.stack,
-        "tipo_contrato": job.contract_type,
-        "salario_min": job.salary_min,
-        "salario_max": job.salary_max,
+        "localizacao": job.location,
         "idioma": job.language,
-        "prioridade": job.priority,
-        "prazo": job.deadline.isoformat() if job.deadline else None,
         "obrigatorios": job.must_have,
         "desejaveis": job.nice_to_have,
         "indesejaveis": job.undesirable,
         "busca_booleana": job.boolean_search,
-        "observacoes": job.notes,
+        "resumo": resumo,
+        "total_candidatos": sum(por_status.values()),
         "candidatos_por_etapa": {
             (CandidateJob.PipelineStatus(k).label if k else "Sem etapa"): v
             for k, v in por_status.items()
         },
+        "url": _job_url(ctx, job),
     }
 
 
@@ -407,9 +420,10 @@ def listar_vagas(ctx: Context, args: dict) -> dict:
 @tool(
     "ver_vaga",
     "Ver vaga",
-    "Todos os dados de uma vaga pelo número: requisitos obrigatórios, desejáveis, "
-    "indesejáveis, senioridade, busca booleana salva e quantos candidatos há em cada "
-    "etapa. Leia antes de buscar ou avaliar candidatos para ela.",
+    "O essencial de uma vaga pelo número, para buscar e avaliar candidatos: cargo, "
+    "senioridade, stack, local, idioma, obrigatórios, desejáveis, indesejáveis, busca "
+    "booleana salva, resumo da descrição e quantos candidatos há em cada etapa. Salário, "
+    "prazo e outros detalhes ficam no site (campo `url`). Leia antes de buscar ou avaliar.",
     {"vaga_id": VAGA_ID},
     required=("vaga_id",),
     read_only=True,

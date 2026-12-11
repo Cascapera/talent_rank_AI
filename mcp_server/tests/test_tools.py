@@ -64,3 +64,62 @@ def test_numero_da_vaga_aparece_no_site(client_logged, vagas):
     assert f"<strong>{backend.id}</strong>" in client_logged.get("/vagas/").content.decode()
     detalhe = client_logged.get(f"/vagas/{backend.id}/").content.decode()
     assert f"Nº {backend.id}" in detalhe
+
+
+# --- ver_vaga ---------------------------------------------------------------------
+
+
+def test_ver_vaga_traz_o_essencial_para_avaliar(user):
+    from core.models import Candidate, CandidateJob
+    from mcp_server.tools import ToolError
+
+    job = Job.objects.create(
+        user=user,
+        title="Dev Backend",
+        seniority="Senior",
+        stack="Python",
+        language="Inglês avançado",
+        must_have="Django",
+        nice_to_have="AWS",
+        undesirable="Só freelas",
+        boolean_search='"python" AND "django"',
+        summary="palavra " * 200,
+        salary_min=10000,
+        notes="segredo da recrutadora",
+    )
+    for i, etapa in enumerate(["ENTREVISTA", "ENTREVISTA", ""]):
+        c = Candidate.objects.create(user=user, name=f"C{i}", linkedin_url=f"https://x/{i}")
+        CandidateJob.objects.create(job=job, candidate=c, pipeline_status=etapa)
+
+    vaga = call(user, "ver_vaga", vaga_id=job.id)
+
+    assert vaga["numero"] == job.id
+    assert vaga["idioma"] == "Inglês avançado"
+    assert vaga["obrigatorios"] == "Django"
+    assert vaga["indesejaveis"] == "Só freelas"
+    assert vaga["busca_booleana"] == '"python" AND "django"'
+    assert vaga["total_candidatos"] == 3
+    assert vaga["candidatos_por_etapa"] == {"Entrevista": 2, "Sem etapa": 1}
+    assert vaga["url"] == f"https://talentrankai.com/vagas/{job.id}/"
+    assert len(vaga["resumo"]) <= 601 and vaga["resumo"].endswith("…")
+    for fora in (
+        "salario_min",
+        "salario_max",
+        "prazo",
+        "prioridade",
+        "observacoes",
+        "departamento",
+    ):
+        assert fora not in vaga
+
+    with pytest.raises(ToolError):
+        call(user, "ver_vaga", vaga_id=job.id + 999)
+
+
+def test_ver_vaga_de_outra_recrutadora_nao_aparece(user, django_user_model):
+    from mcp_server.tools import ToolError
+
+    outra = django_user_model.objects.create_user(username="outra", password="x" * 12)
+    job = Job.objects.create(user=outra, title="Dela")
+    with pytest.raises(ToolError):
+        call(user, "ver_vaga", vaga_id=job.id)
