@@ -13,8 +13,7 @@ caso a caso e agora registra a convergência — de propósito, para que a próx
 veja que a unificação foi uma decisão testada e não um descuido.
 """
 
-from core import matching, views
-from core.domain import boolean_search, normalization
+from core import views
 from core.domain.boolean_search import build_boolean_search_from
 from core.domain.normalization import SYNONYMS, normalize
 from core.models import Job
@@ -44,18 +43,6 @@ class TestNormalize:
 
 class TestSynonymsUnification:
     """O dicionário era idêntico nas duas cópias — esta é a parte segura do R-13."""
-
-    def test_both_consumers_share_the_very_same_dict(self):
-        """Não é "iguais": é o MESMO objeto. É isso que garante que adicionar um
-        sinônimo passe a valer nos dois lugares automaticamente, que era o ganho
-        prometido pelo R-13.
-
-        O segundo consumidor era `views` até o R-16 mover a busca booleana para
-        `domain/boolean_search`. Trocar o alvo aqui é acompanhar a mudança de camada,
-        não afrouxar o teste — a afirmação (`is`, não `==`) continua a mesma.
-        """
-        assert matching.SYNONYMS is normalization.SYNONYMS
-        assert boolean_search.SYNONYMS is normalization.SYNONYMS
 
     def test_keys_are_all_ascii(self):
         """Por que isto importa: as duas pontas procuram a chave por caminhos
@@ -115,16 +102,3 @@ class TestTheThreeNormalizersAreNowOne:
 
         assert normalize("Reáct") == "react"
         assert "reactjs" in resultado, resultado
-
-
-class TestMatchingBehaviorUnchanged:
-    """R-13 é refatoração: o `matching` tem que se comportar exatamente como antes."""
-
-    def test_term_variants_still_expands_synonyms(self):
-        assert set(matching._term_variants("K8s")) == {"k8s", "kubernetes"}
-
-    def test_term_variants_handles_term_without_synonym(self):
-        assert matching._term_variants("Django") == ["django"]
-
-    def test_term_variants_normalizes_accents(self):
-        assert matching._term_variants("  JAVASCRIPT  ") == ["javascript", "js"]

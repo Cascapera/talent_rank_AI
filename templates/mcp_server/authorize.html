@@ -1,0 +1,36 @@
+{% extends "core/base_logged.html" %}
+{% block title %}Autorizar acesso — Talent Rank AI{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 640px; margin: 24px auto;">
+  <h1>Autorizar {{ client.client_name|default:"aplicativo" }}</h1>
+  <p style="margin-top: 8px;">
+    <strong>{{ client.client_name|default:"Um aplicativo" }}</strong> quer acessar o seu
+    TalentRank como <strong>{{ request.user.get_username }}</strong>. Com o acesso, a IA pode:
+  </p>
+  <ul style="color: var(--muted); line-height: 1.7;">
+    <li>ver suas vagas e o banco de talentos;</li>
+    <li>abrir, atualizar e encerrar vagas;</li>
+    <li>cadastrar candidatos e vinculá-los às vagas com nota e justificativa;</li>
+    <li>mudar a etapa, a nota e o parecer de um candidato numa vaga.</li>
+  </ul>
+  <p>Ela não apaga vagas nem candidatos. Você pode remover o acesso a qualquer momento em
+    <a href="{% url 'mcp_connections' %}" style="text-decoration: underline;">Conectar IA</a>.</p>
+  <p style="margin-top: 12px;">O acesso volta para: <strong>{{ redirect_host }}</strong></p>
+  {% if loopback %}
+    <div class="alert-message warning" style="margin-top: 12px;">
+      O retorno é para um programa neste computador. Só autorize se foi você que acabou de
+      conectar o TalentRank num aplicativo de desktop.
+    </div>
+  {% endif %}
+  <form method="post" action="{% url 'oauth_authorize' %}" style="margin-top: 18px;">
+    {% csrf_token %}
+    {% for name, value in params.items %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}" />
+    {% endfor %}
+    <div class="actions">
+      <button class="btn primary" type="submit" name="decision" value="allow">Autorizar</button>
+      <button class="btn" type="submit" name="decision" value="deny">Cancelar</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

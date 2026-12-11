@@ -1,0 +1,63 @@
+{% extends "core/base_logged.html" %}
+{% block title %}Conectar IA — Talent Rank AI{% endblock %}
+{% block content %}
+<h1>Conectar IA</h1>
+<p>Conecte o Claude ou o ChatGPT ao TalentRank. A IA passa a ler suas vagas, buscar
+  candidatos no LinkedIn e cadastrá-los aqui com nota, sem repetir quem já está na vaga.</p>
+
+<div class="card">
+  <label for="mcp-url">Endereço do conector</label>
+  <div class="actions">
+    <input id="mcp-url" value="{{ mcp_url }}" readonly onclick="this.select()" />
+    <button class="btn" type="button"
+            onclick="navigator.clipboard.writeText(document.getElementById('mcp-url').value); this.textContent='Copiado';">Copiar</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top: 0; font-size: 18px;">Claude</h2>
+  <ol style="color: var(--muted); line-height: 1.8;">
+    <li>Em claude.ai, abra <strong>Configurações → Conectores</strong> e clique em
+      <strong>Adicionar conector personalizado</strong>.</li>
+    <li>Nome: <strong>TalentRank</strong>. URL: o endereço acima. Clique em Adicionar.</li>
+    <li>Clique em <strong>Conectar</strong>: abre esta página para você entrar e autorizar.</li>
+    <li>Na conversa, ative o TalentRank no menu de ferramentas e peça, por exemplo:
+      <em>"busque candidatos para a vaga Nº 12"</em>.</li>
+  </ol>
+  <h2 style="font-size: 18px;">ChatGPT</h2>
+  <ol style="color: var(--muted); line-height: 1.8;">
+    <li>Em chatgpt.com, abra <strong>Configurações → Aplicativos e conectores</strong>
+      (em alguns planos é preciso ligar o <strong>Modo desenvolvedor</strong> em Avançado).</li>
+    <li>Crie um conector com a URL acima e autenticação <strong>OAuth</strong>.</li>
+    <li>Autorize na tela do TalentRank que abrir.</li>
+  </ol>
+  <p>O número da vaga aparece como <strong>Nº</strong> na lista de vagas e na página de cada vaga.</p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top: 0; font-size: 18px;">Conexões ativas</h2>
+  {% if conexoes %}
+    <table class="table">
+      <thead><tr><th>Aplicativo</th><th>Conectado em</th><th>Último uso</th><th></th></tr></thead>
+      <tbody>
+        {% for c in conexoes %}
+          <tr>
+            <td>{{ c.client__client_name|default:"Aplicativo" }}</td>
+            <td>{{ c.desde|date:"d/m/Y H:i" }}</td>
+            <td>{{ c.ultimo_uso|date:"d/m/Y H:i"|default:"—" }}</td>
+            <td>
+              <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="family" value="{{ c.family }}" />
+                <button class="btn" type="submit">Desconectar</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">Nenhuma IA conectada ainda.</p>
+  {% endif %}
+</div>
+{% endblock %}

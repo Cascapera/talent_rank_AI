@@ -43,7 +43,7 @@ quote-style = "double"
 DJANGO_SETTINGS_MODULE = "talent_query.settings_test"
 pythonpath = ["."]
 addopts = "-v --tb=short"
-testpaths = ["core"]
+testpaths = ["core", "mcp_server"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore::PendingDeprecationWarning"]
 
 [tool.coverage.run]

@@ -1,16 +1,11 @@
 import hmac
-import shutil
-import tempfile
-import threading
 from collections import defaultdict
-from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
-from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import connection
 from django.db.models import Count, F, Func, Q
@@ -21,25 +16,12 @@ from django.utils.text import slugify
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from .domain.boolean_search import build_boolean_search_from
-from .domain.job_description import build_job_description_from
 from .domain.normalization import normalize
 from .filters import collect_filters
 from .forms import CandidateForm, JobForm, SignupForm
-from .matching import get_min_match_score, job_has_match_criteria, match_candidates_for_job
-from .models import Candidate, CandidateJob, ImportJob, Job, Profile
-from .observability import new_correlation_id
-from .pdf import prepare_uploaded_files
+from .models import Candidate, CandidateJob, Job
 from .plans import required_plan
-from .services.import_service import (
-    _parecer_status_key,
-    _run_import_job,
-    _run_parecer_generation,
-    _run_search_in_pool,
-    _run_talent_pool_import,
-    _set_parecer_status,
-    job_status_payload,
-    start_import_job,
-)
+from .services.candidates import uses_shared_pool, visible_candidates
 
 # Filtro do banco de talentos -> campo do modelo Candidate.
 # A ORDEM define a ordem dos parâmetros na URL que a usuária vê e compartilha.
@@ -110,22 +92,10 @@ def home(request):
     return render(request, "core/home.html")
 
 
-def _uses_shared_pool(user) -> bool:
-    profile, _ = Profile.objects.get_or_create(user=user)
-    return profile.plan == Profile.Plan.PREMIUM
-
-
-def _visible_candidates(user):
-    """Candidatos que este usuario enxerga — a MESMA regra da listagem do banco de talentos.
-
-    Espelhar em vez de reescrever e deliberado: no plano PREMIUM o pool e compartilhado
-    (`Candidate.objects.all()`, tratado como intencional na secao 15 do plano), e uma
-    checagem mais estreita aqui faria o botao de baixar dar 404 numa linha que a propria
-    tela esta mostrando.
-    """
-    if _uses_shared_pool(user):
-        return Candidate.objects.all()
-    return Candidate.objects.filter(user=user)
+# Mesma regra da listagem do banco de talentos; mora em services.candidates para o
+# conector MCP enxergar exatamente o que a tela mostra.
+_uses_shared_pool = uses_shared_pool
+_visible_candidates = visible_candidates
 
 
 def _apply_unaccent_filter(qs, field: str, term: str, alias_prefix: str):
@@ -206,65 +176,37 @@ def talent_pool(request):
     form = CandidateForm()
     shared_pool = _uses_shared_pool(request.user)
 
-    # Processa upload de ZIP/PDF (múltiplos arquivos)
     if request.method == "POST":
-        uploads = request.FILES.getlist("candidates_zip")
-        if uploads:
-            temp_dir = Path(tempfile.mkdtemp(prefix="talent_pool_import_"))
-            prepare_uploaded_files(uploads, temp_dir)
-            pdfs = list(temp_dir.glob("*.pdf"))
-            if pdfs:
-                import_job_id = start_import_job(
-                    user_id=request.user.id,
-                    kind=ImportJob.Kind.TALENT_POOL_IMPORT,
-                    total=len(pdfs),
-                )
-                thread = threading.Thread(
-                    target=_run_talent_pool_import,
-                    args=(temp_dir, False, request.user.id, shared_pool, import_job_id),
-                    daemon=True,
-                )
-                thread.start()
-                # R-41: redirect em vez de render. Sem ele, o F5 remanda o multipart
-                # inteiro e a importação roda de novo — dinheiro de LLM gasto duas vezes.
-                messages.info(request, "Importação iniciada. Acompanhe o progresso abaixo.")
-                return redirect(request.get_full_path())
-            else:
-                shutil.rmtree(temp_dir, ignore_errors=True)
-                messages.warning(request, "Nenhum PDF encontrado nos arquivos enviados.")
-                return redirect(request.get_full_path())
-        else:
-            # Processa formulário manual (sem arquivos no POST)
-            form = CandidateForm(request.POST)
-            if form.is_valid():
-                linkedin_url = form.cleaned_data["linkedin_url"].strip()
-                candidate = Candidate.objects.filter(
-                    user=request.user, linkedin_url__iexact=linkedin_url
-                ).first()
-                if candidate:
-                    changed = False
-                    for field, value in form.cleaned_data.items():
-                        if value in (None, ""):
-                            continue
-                        if getattr(candidate, field) != value:
-                            setattr(candidate, field, value)
-                            changed = True
-                    if changed:
-                        candidate.save()
-                        messages.success(request, "Candidato atualizado com novos dados.")
-                    else:
-                        messages.info(request, "Nenhuma alteração detectada para esse candidato.")
+        form = CandidateForm(request.POST)
+        if form.is_valid():
+            linkedin_url = form.cleaned_data["linkedin_url"].strip()
+            candidate = Candidate.objects.filter(
+                user=request.user, linkedin_url__iexact=linkedin_url
+            ).first()
+            if candidate:
+                changed = False
+                for field, value in form.cleaned_data.items():
+                    if value in (None, ""):
+                        continue
+                    if getattr(candidate, field) != value:
+                        setattr(candidate, field, value)
+                        changed = True
+                if changed:
+                    candidate.save()
+                    messages.success(request, "Candidato atualizado com novos dados.")
                 else:
-                    c = form.save(commit=False)
-                    c.user = request.user
-                    c.save()
-                    messages.success(request, "Candidato cadastrado com sucesso.")
-                return redirect(request.get_full_path())
+                    messages.info(request, "Nenhuma alteração detectada para esse candidato.")
             else:
-                # Sem redirect aqui de propósito: o formulário precisa voltar com os erros
-                # de validação, que um redirect jogaria fora. Reenviar um POST inválido não
-                # cria nada, então o refresh é inofensivo.
-                message = "Confira os campos obrigatórios."
+                c = form.save(commit=False)
+                c.user = request.user
+                c.save()
+                messages.success(request, "Candidato cadastrado com sucesso.")
+            return redirect(request.get_full_path())
+        else:
+            # Sem redirect aqui de propósito: o formulário precisa voltar com os erros
+            # de validação, que um redirect jogaria fora. Reenviar um POST inválido não
+            # cria nada, então o refresh é inofensivo.
+            message = "Confira os campos obrigatórios."
 
     filters = collect_filters(request, _TALENT_POOL_FILTERS)
 
@@ -292,20 +234,8 @@ def talent_pool(request):
         "shared_pool": shared_pool,
         "filters": filters.values,
         "query_string": filters.query_string,
-        "import_status": job_status_payload(
-            user_id=request.user.id, kind=ImportJob.Kind.TALENT_POOL_IMPORT
-        ),
     }
     return render(request, "core/talent_pool.html", context)
-
-
-@login_required
-@required_plan("BASIC")
-def talent_pool_import_status(request):
-    """Endpoint AJAX para status da importação do banco de talentos."""
-    return JsonResponse(
-        job_status_payload(user_id=request.user.id, kind=ImportJob.Kind.TALENT_POOL_IMPORT)
-    )
 
 
 @login_required
@@ -479,48 +409,6 @@ def job_detail(request, job_id: int):
 
     filters = collect_filters(request, _JOB_FILTERS)
 
-    if request.method == "POST":
-        uploads = request.FILES.getlist("candidates_zip")
-        if uploads:
-            temp_dir = Path(tempfile.mkdtemp(prefix="talent_import_"))
-            prepare_uploaded_files(uploads, temp_dir)
-            pdfs = list(temp_dir.glob("*.pdf"))
-            if pdfs:
-                job_description = build_job_description_from(job)
-                role_title = job.title
-                import_job_id = start_import_job(
-                    user_id=request.user.id,
-                    kind=ImportJob.Kind.VACANCY_IMPORT,
-                    job_id=job.id,
-                    total=len(pdfs),
-                )
-                shared_pool = _uses_shared_pool(request.user)
-                header_cid = request.headers.get("X-Correlation-ID", "").strip()
-                correlation_id = header_cid or new_correlation_id()
-                thread = threading.Thread(
-                    target=_run_import_job,
-                    args=(
-                        job.id,
-                        temp_dir,
-                        job_description,
-                        role_title,
-                        request.user.id,
-                        shared_pool,
-                        correlation_id,
-                        import_job_id,
-                    ),
-                    daemon=True,
-                )
-                thread.start()
-                # R-41: ver o comentário em `talent_pool`. Aqui o custo do refresh é o
-                # maior: o fluxo da vaga ainda ranqueia cada candidato com o LLM.
-                messages.info(request, "Importação iniciada. Acompanhe o progresso abaixo.")
-                return redirect(request.get_full_path())
-            else:
-                shutil.rmtree(temp_dir, ignore_errors=True)
-                messages.warning(request, "Nenhum PDF encontrado nos arquivos enviados.")
-                return redirect(request.get_full_path())
-
     candidate_links = job.candidate_links.select_related("candidate")
     if filters["pipeline_status"]:
         candidate_links = candidate_links.filter(pipeline_status=filters["pipeline_status"])
@@ -548,252 +436,8 @@ def job_detail(request, job_id: int):
         "query_string": filters.query_string,
         "pipeline_status_choices": job.candidate_links.model.PipelineStatus.choices,
         "job_status_choices": Job.Status.choices,
-        "import_status": job_status_payload(
-            user_id=request.user.id, kind=ImportJob.Kind.VACANCY_IMPORT, job_id=job.id
-        ),
-        "search_status": job_status_payload(
-            user_id=request.user.id, kind=ImportJob.Kind.POOL_SEARCH, job_id=job.id
-        ),
-        "pool_match_min_score": get_min_match_score(),
     }
     return render(request, "core/job_detail.html", context)
-
-
-@login_required
-@required_plan("BASIC")
-def job_import_status(request, job_id: int):
-    get_object_or_404(Job, id=job_id, user=request.user)
-    return JsonResponse(
-        job_status_payload(
-            user_id=request.user.id, kind=ImportJob.Kind.VACANCY_IMPORT, job_id=job_id
-        )
-    )
-
-
-@login_required
-@required_plan("BASIC")
-def job_search_status(request, job_id: int):
-    """Endpoint AJAX para status da busca no banco."""
-    get_object_or_404(Job, id=job_id, user=request.user)
-    return JsonResponse(
-        job_status_payload(user_id=request.user.id, kind=ImportJob.Kind.POOL_SEARCH, job_id=job_id)
-    )
-
-
-def _parse_min_score(request) -> int:
-    """Lê o % mínimo de match informado pela recrutadora (fallback: padrão do sistema)."""
-    raw = request.POST.get("min_score", "").strip()
-    try:
-        return max(0, min(100, int(raw)))
-    except (TypeError, ValueError):
-        return get_min_match_score()
-
-
-def _match_pool_candidates_for_job(job, user, min_score: int):
-    """Aplica o pré-match da vaga aos candidatos do banco ainda não vinculados."""
-    shared_pool = _uses_shared_pool(user)
-    linked_candidate_ids = CandidateJob.objects.filter(job_id=job.id).values_list(
-        "candidate_id", flat=True
-    )
-    candidates = Candidate.objects.exclude(id__in=linked_candidate_ids)
-    if not shared_pool:
-        candidates = candidates.filter(user=user)
-    return match_candidates_for_job(job, candidates, min_score=min_score), shared_pool
-
-
-@login_required
-@required_plan("BASIC")
-def preview_candidates_search(request, job_id: int):
-    """Preview dos candidatos compatíveis com a vaga (pré-match, sem LLM)."""
-    if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido"}, status=405)
-
-    job = get_object_or_404(Job, id=job_id, user=request.user)
-
-    if not job_has_match_criteria(job):
-        return JsonResponse(
-            {
-                "error": "A vaga não tem requisitos para o match. Preencha skills "
-                "obrigatórias, stack, senioridade ou idioma na vaga."
-            },
-            status=400,
-        )
-
-    min_score = _parse_min_score(request)
-    matches, _ = _match_pool_candidates_for_job(job, request.user, min_score)
-    total = len(matches)
-
-    # Paginação: 10 candidatos por página
-    paginator = Paginator(matches, 10)
-    page_number = request.POST.get("page", 1)
-    try:
-        page_obj = paginator.page(page_number)
-    except Exception:
-        page_obj = paginator.page(1)
-
-    candidates_data = []
-    for match in page_obj:
-        candidate = match["candidate"]
-        matched_terms = ", ".join(match["matched_terms"]) or "-"
-        candidates_data.append(
-            {
-                "id": candidate.id,
-                "name": candidate.name,
-                "company": candidate.current_company or "-",
-                "match_score": match["score"],
-                "matched_terms": matched_terms[:120] + "..."
-                if len(matched_terms) > 120
-                else matched_terms,
-                "has_resume": bool(candidate.resume_pdf),
-                "ready_at": candidate.ready_at.strftime("%d/%m/%Y") if candidate.ready_at else "-",
-            }
-        )
-
-    return JsonResponse(
-        {
-            "success": True,
-            "total": total,
-            "min_score": min_score,
-            "page": page_obj.number,
-            "num_pages": paginator.num_pages,
-            "has_previous": page_obj.has_previous(),
-            "has_next": page_obj.has_next(),
-            "candidates": candidates_data,
-        }
-    )
-
-
-@login_required
-@required_plan("BASIC")
-def search_candidates_in_pool(request, job_id: int):
-    """Inicia a avaliação via LLM dos candidatos aprovados no pré-match da vaga."""
-    if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido"}, status=405)
-
-    job = get_object_or_404(Job, id=job_id, user=request.user)
-
-    if not job_has_match_criteria(job):
-        return JsonResponse(
-            {
-                "error": "A vaga não tem requisitos para o match. Preencha skills "
-                "obrigatórias, stack, senioridade ou idioma na vaga."
-            },
-            status=400,
-        )
-
-    min_score = _parse_min_score(request)
-    matches, shared_pool = _match_pool_candidates_for_job(job, request.user, min_score)
-    if not matches:
-        return JsonResponse(
-            {
-                "error": f"Nenhum candidato do banco atingiu o match mínimo de "
-                f"{min_score}% com esta vaga."
-            },
-            status=400,
-        )
-
-    candidate_ids = [match["candidate"].id for match in matches]
-    job_description = build_job_description_from(job)
-
-    import_job_id = start_import_job(
-        user_id=request.user.id,
-        kind=ImportJob.Kind.POOL_SEARCH,
-        job_id=job.id,
-        total=len(candidate_ids),
-    )
-    thread = threading.Thread(
-        target=_run_search_in_pool,
-        args=(
-            job.id,
-            job_description,
-            job.title,
-            candidate_ids,
-            None if shared_pool else request.user.id,
-            shared_pool,
-            import_job_id,
-        ),
-        daemon=True,
-    )
-    thread.start()
-
-    return JsonResponse(
-        {
-            "success": True,
-            "message": f"Análise iniciada para {len(candidate_ids)} candidato(s) "
-            "compatível(is). Acompanhe o progresso abaixo.",
-        }
-    )
-
-
-@login_required
-@required_plan("BASIC")
-def generate_parecer_view(request, job_id: int, candidate_job_id: int):
-    """Gera parecer ou retorna o existente se mesmo tipo."""
-    if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido"}, status=405)
-
-    job = get_object_or_404(Job, id=job_id, user=request.user)
-    candidate_job = get_object_or_404(CandidateJob, id=candidate_job_id, job=job)
-
-    valid_statuses = (
-        CandidateJob.PipelineStatus.SENT_MANAGER,
-        CandidateJob.PipelineStatus.SENT_CLIENT,
-    )
-    if candidate_job.pipeline_status not in valid_statuses:
-        return JsonResponse(
-            {"error": "Parecer só pode ser gerado para candidatos enviados ao gestor ou cliente."},
-            status=400,
-        )
-
-    parecer_type = request.POST.get("parecer_type", "").strip()
-    valid_types = ["RESUMIDO", "COMPLETO", "ROBUSTO"]
-    if parecer_type not in valid_types:
-        return JsonResponse({"error": "Tipo de parecer inválido."}, status=400)
-
-    # Se já existe parecer do mesmo tipo, retorna imediatamente
-    if candidate_job.parecer_type == parecer_type and candidate_job.parecer:
-        return JsonResponse(
-            {
-                "status": "completed",
-                "parecer": candidate_job.parecer,
-                "parecer_type": candidate_job.parecer_type,
-            }
-        )
-
-    # Inicia geração em background
-    _set_parecer_status(candidate_job_id, {"status": "running"})
-    thread = threading.Thread(
-        target=_run_parecer_generation,
-        args=(candidate_job_id, parecer_type),
-        daemon=True,
-    )
-    thread.start()
-
-    return JsonResponse({"status": "running"})
-
-
-@login_required
-@required_plan("BASIC")
-def parecer_status_view(request, job_id: int, candidate_job_id: int):
-    """Retorna status da geração de parecer (para polling)."""
-    job = get_object_or_404(Job, id=job_id, user=request.user)
-    candidate_job = get_object_or_404(CandidateJob, id=candidate_job_id, job=job)
-
-    payload = cache.get(_parecer_status_key(candidate_job_id))
-    if payload:
-        return JsonResponse(payload)
-
-    # Se não há status em cache, retorna o que está no banco (já gerado antes)
-    if candidate_job.parecer and candidate_job.parecer_type:
-        return JsonResponse(
-            {
-                "status": "completed",
-                "parecer": candidate_job.parecer,
-                "parecer_type": candidate_job.parecer_type,
-            }
-        )
-
-    return JsonResponse({"status": "idle"})
 
 
 @login_required
