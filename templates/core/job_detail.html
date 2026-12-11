@@ -160,7 +160,7 @@
 {% block content %}
   <div class="header-row">
     <div>
-      <h1>{{ job.title }}</h1>
+      <h1><span style="color: var(--muted); font-weight: 600;">Nº {{ job.id }}</span> · {{ job.title }}</h1>
       <p class="job-summary">{{ job.summary|default:"Sem descrição resumida." }}</p>
     </div>
     <div class="actions" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">

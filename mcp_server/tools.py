@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from django.db import connection
 from django.db.models import Count, F, Q
 
 from core.domain.linkedin import canonical_linkedin_url
@@ -337,19 +338,45 @@ def _apply_job_fields(job: Job, args: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+# Onde a palavra-chave da vaga é procurada: tudo que descreve a vaga.
+_JOB_TEXT_FIELDS = (
+    "title",
+    "department",
+    "location",
+    "stack",
+    "seniority",
+    "summary",
+    "must_have",
+    "nice_to_have",
+    "notes",
+)
+
+
+def _contains(campo: str, termo: str) -> Q:
+    """`icontains` que, no PostgreSQL, também ignora acento ("senior" acha "Sênior")."""
+    if connection.vendor == "postgresql":
+        return Q(**{f"{campo}__unaccent__icontains": termo})
+    return Q(**{f"{campo}__icontains": termo})
+
+
 @tool(
     "listar_vagas",
     "Listar vagas",
     "Lista as vagas da recrutadora, mais recentes primeiro. Por padrão traz só as que "
-    "não estão encerradas. Use o `numero` para as outras ferramentas.",
+    "não estão encerradas. Filtra por palavra-chave (em tudo da vaga) e por cargo (só no "
+    "título). Use o `numero` para as outras ferramentas.",
     {
+        "palavra_chave": _texto(
+            "Palavras procuradas em título, área, local, stack, senioridade, descrição, "
+            "requisitos e observações. Com várias palavras, todas precisam aparecer."
+        ),
+        "cargo": _texto("Trecho do título da vaga, ex.: 'desenvolvedor backend'."),
         "status": {
             "type": "string",
             "enum": [*JOB_STATUS, "TODAS"],
             "description": f"Filtra pela etapa ({_STATUS_VAGA_TXT}) ou TODAS. "
             "Sem filtro: todas menos CLOSED.",
         },
-        "texto": _texto("Trecho do título, área ou local."),
         "limite": {"type": "integer", "minimum": 1, "maximum": 100},
     },
     read_only=True,
@@ -363,17 +390,18 @@ def listar_vagas(ctx: Context, args: dict) -> dict:
         qs = qs.filter(status=status)
     else:
         qs = qs.exclude(status=Job.Status.CLOSED)
-    texto = _as_text(args.get("texto"))
-    if texto:
-        qs = qs.filter(
-            Q(title__icontains=texto)
-            | Q(department__icontains=texto)
-            | Q(location__icontains=texto)
-            | Q(stack__icontains=texto)
-        )
+    for termo in _as_text(args.get("palavra_chave")).replace(",", " ").split()[:10]:
+        filtro = Q()
+        for campo in _JOB_TEXT_FIELDS:
+            filtro |= _contains(campo, termo)
+        qs = qs.filter(filtro)
+    cargo = _as_text(args.get("cargo"))
+    if cargo:
+        qs = qs.filter(_contains("title", cargo))
     limite, _ = _limit(args, 50, 100)
     qs = qs.annotate(total=Count("candidate_links")).order_by("-created_at")
-    return {"vagas": [_job_summary(job, job.total) for job in qs[:limite]]}
+    vagas = [_job_summary(job, job.total) for job in qs[:limite]]
+    return {"total": len(vagas), "vagas": vagas}
 
 
 @tool(
