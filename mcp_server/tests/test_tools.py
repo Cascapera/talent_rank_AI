@@ -168,3 +168,55 @@ def test_criar_vaga_recusa_dado_invalido_sem_criar(user, args):
     with pytest.raises(ToolError):
         call(user, "criar_vaga", **args)
     assert not Job.objects.exists()
+
+
+# --- atualizar_vaga ---------------------------------------------------------------
+
+
+def test_atualizar_muda_so_o_que_veio(user):
+    job = Job.objects.create(user=user, title="Dev", stack="Python", salary_min=10000)
+    r = call(user, "atualizar_vaga", vaga_id=job.id, salario_min=12000, salario_max=15000)
+    job.refresh_from_db()
+    assert r["campos_alterados"] == ["salario_min", "salario_max"]
+    assert (job.salary_min, job.salary_max, job.stack) == (12000, 15000, "Python")
+
+
+def test_atualizar_limpa_campo_com_texto_vazio(user):
+    job = Job.objects.create(user=user, title="Dev", stack="Python")
+    call(user, "atualizar_vaga", vaga_id=job.id, stack="")
+    job.refresh_from_db()
+    assert job.stack == ""
+
+
+def test_encerrar_e_reabrir(user):
+    job = Job.objects.create(user=user, title="Dev")
+    call(user, "atualizar_vaga", vaga_id=job.id, status="CLOSED")
+    assert Job.objects.get(id=job.id).status == Job.Status.CLOSED
+    call(user, "atualizar_vaga", vaga_id=job.id, status="OPEN")
+    assert Job.objects.get(id=job.id).status == Job.Status.OPEN
+
+
+def test_salvar_busca_booleana(user):
+    job = Job.objects.create(user=user, title="Dev")
+    r = call(user, "atualizar_vaga", vaga_id=job.id, busca_booleana='"python" AND django')
+    assert r["busca_booleana"] == '"python" AND django'
+
+
+def test_atualizar_invalido_nao_grava(user):
+    from mcp_server.tools import ToolError
+
+    job = Job.objects.create(user=user, title="Dev", stack="Python")
+    for args in ({"status": "FECHADA"}, {"titulo": ""}, {"prazo": "amanhã"}):
+        with pytest.raises(ToolError):
+            call(user, "atualizar_vaga", vaga_id=job.id, stack="Java", **args)
+    assert Job.objects.get(id=job.id).stack == "Python"
+
+
+def test_atualizar_vaga_de_outra_recrutadora(user, django_user_model):
+    from mcp_server.tools import ToolError
+
+    outra = django_user_model.objects.create_user(username="outra", password="x" * 12)
+    job = Job.objects.create(user=outra, title="Dela")
+    with pytest.raises(ToolError):
+        call(user, "atualizar_vaga", vaga_id=job.id, status="CLOSED")
+    assert Job.objects.get(id=job.id).status == Job.Status.OPEN

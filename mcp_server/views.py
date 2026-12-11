@@ -47,7 +47,11 @@ já serve.
 3. Para cada lote de perfis encontrados no LinkedIn, chame verificar_candidatos com as \
 URLs e a vaga ANTES de analisar: pule quem já está na vaga, não gaste análise com ele.
 4. Para cada candidato aderente, registrar_candidato com vaga_id, nota e justificativa. \
-Use a URL do perfil aberto (linkedin.com/in/...), nunca a da página de busca.
+Use a URL do perfil aberto (linkedin.com/in/...), nunca a da página de busca. \
+5. Ao terminar de cadastrar os candidatos da busca, se a vaga estiver OPEN, mude para \
+SEARCH_DONE (atualizar_vaga) sem perguntar.
+
+Qualquer outra alteração de vaga: mostre o antes e depois e altere só com a confirmação.
 
 Nota de aderência (0 a 100), o critério da casa: skills 40%, tecnologias 35% e \
 experiência 25%, olhando só as 3 últimas experiências. Senioridade conta só tempo em \

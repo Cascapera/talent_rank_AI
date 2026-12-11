@@ -458,7 +458,11 @@ def criar_vaga(ctx: Context, args: dict) -> dict:
     "Atualizar vaga",
     'Muda campos de uma vaga. Só os campos enviados mudam; mande "" para limpar um '
     "texto. Para encerrar a vaga, status=CLOSED; para reabrir, status=OPEN. Também é "
-    "como se salva a busca booleana (`busca_booleana`).",
+    "como se salva a busca booleana (`busca_booleana`). ANTES de chamar, mostre à "
+    "recrutadora o antes e depois de cada campo (ex.: 'Salário: 10.000–12.000 → "
+    "12.000–15.000') e só chame quando ela confirmar. Única exceção: ao terminar de "
+    "cadastrar os candidatos de uma busca, mude status de OPEN para SEARCH_DONE sem "
+    "perguntar (só se a vaga estiver OPEN).",
     {"vaga_id": VAGA_ID, **JOB_PROPERTIES},
     required=("vaga_id",),
     idempotent=True,
