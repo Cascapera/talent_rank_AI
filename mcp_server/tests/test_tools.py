@@ -6,8 +6,8 @@ from core.models import Job
 from mcp_server.tools import TOOLS, Context
 
 
-def call(user, nome, **args):
-    return TOOLS[nome].handler(Context(user=user, base_url="https://talentrankai.com"), args)
+def call(user, ferramenta, **args):
+    return TOOLS[ferramenta].handler(Context(user=user, base_url="https://talentrankai.com"), args)
 
 
 # --- listar_vagas -----------------------------------------------------------------
@@ -354,3 +354,118 @@ def test_ver_candidato_por_id_ou_linkedin_com_as_vagas(user, django_user_model):
     dela = Candidate.objects.create(user=outra, name="Dela", linkedin_url="https://x/dela")
     with pytest.raises(ToolError):
         call(user, "ver_candidato", candidato_id=dela.id)
+
+
+# --- registrar_candidato ----------------------------------------------------------
+
+
+def _registrar(user, **args):
+    return call(user, "registrar_candidato", **args)
+
+
+def test_candidato_novo_entra_no_banco_e_na_vaga(user):
+    from core.models import Candidate, CandidateJob
+
+    vaga = Job.objects.create(user=user, title="Dev")
+    r = _registrar(
+        user,
+        linkedin_url="https://br.linkedin.com/in/Joao-Silva/?trk=x",
+        nome="João Silva",
+        skills=["Python", "Django"],
+        anos_experiencia=6.25,
+        vaga_id=vaga.id,
+        nota=82,
+        justificativa="Python e Django sólidos.",
+    )
+    c = Candidate.objects.get()
+    assert r["candidato_novo"] and r["vaga"]["vinculo_novo"]
+    assert c.linkedin_url == "https://www.linkedin.com/in/joao-silva"
+    assert c.skills == "Python, Django"
+    assert str(c.experience_time) == "6.2"
+    link = CandidateJob.objects.get()
+    assert (link.adherence_score, link.technical_justification) == (82, "Python e Django sólidos.")
+
+
+def test_quem_ja_esta_no_banco_nao_duplica_e_vazio_nao_apaga(user):
+    from core.models import Candidate
+
+    Candidate.objects.create(
+        user=user, name="Ana", linkedin_url="https://linkedin.com/in/ana/", location="SP"
+    )
+    vaga = Job.objects.create(user=user, title="Dev")
+    r = _registrar(
+        user,
+        linkedin_url="https://www.linkedin.com/in/ana",
+        cargo_atual="Tech Lead",
+        localizacao="",
+        vaga_id=vaga.id,
+        nota=70,
+    )
+    c = Candidate.objects.get()
+    assert not r["candidato_novo"] and r["vaga"]["vinculo_novo"]
+    assert r["campos_atualizados"] == ["cargo_atual"]
+    assert (c.current_title, c.location) == ("Tech Lead", "SP")
+
+
+def test_ja_na_vaga_mantem_nota_e_etapa_e_atualiza_so_o_perfil(user):
+    from core.models import Candidate, CandidateJob
+
+    c = Candidate.objects.create(
+        user=user, name="Ana", linkedin_url="https://www.linkedin.com/in/ana", current_company="A"
+    )
+    vaga = Job.objects.create(user=user, title="Dev")
+    CandidateJob.objects.create(
+        job=vaga,
+        candidate=c,
+        adherence_score=75,
+        technical_justification="original",
+        pipeline_status="ENTREVISTA",
+    )
+    r = _registrar(
+        user,
+        linkedin_url="linkedin.com/in/ana",
+        empresa_atual="B",
+        vaga_id=vaga.id,
+        nota=95,
+        justificativa="nova",
+        etapa="PRIMEIRO_CONTATO",
+    )
+    link = CandidateJob.objects.get()
+    assert (link.adherence_score, link.technical_justification, link.pipeline_status) == (
+        75,
+        "original",
+        "ENTREVISTA",
+    )
+    assert Candidate.objects.get().current_company == "B"
+    assert r["vaga"]["vinculo_novo"] is False and "mantidas" in r["aviso"]
+
+
+def test_ja_na_vaga_dispensa_a_nota(user):
+    from core.models import Candidate, CandidateJob
+
+    c = Candidate.objects.create(
+        user=user, name="Ana", linkedin_url="https://www.linkedin.com/in/ana"
+    )
+    vaga = Job.objects.create(user=user, title="Dev")
+    CandidateJob.objects.create(job=vaga, candidate=c, adherence_score=75)
+    _registrar(user, linkedin_url="https://www.linkedin.com/in/ana", vaga_id=vaga.id)
+
+
+def test_vinculo_novo_sem_nota_nao_grava_nada(user):
+    from core.models import Candidate
+    from mcp_server.tools import ToolError
+
+    vaga = Job.objects.create(user=user, title="Dev")
+    with pytest.raises(ToolError, match="nota"):
+        _registrar(
+            user, linkedin_url="https://www.linkedin.com/in/novo", nome="Novo", vaga_id=vaga.id
+        )
+    assert not Candidate.objects.exists()
+
+
+def test_so_banco_sem_vaga_e_candidato_novo_precisa_de_nome(user):
+    from mcp_server.tools import ToolError
+
+    assert "vaga" not in _registrar(user, linkedin_url="https://www.linkedin.com/in/x", nome="X")
+    with pytest.raises(ToolError):
+        _registrar(user, linkedin_url="https://www.linkedin.com/in/y")

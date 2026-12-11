@@ -19,6 +19,7 @@ from django.db.models import Count, F, Q
 from core.domain.linkedin import canonical_linkedin_url
 from core.models import Candidate, CandidateJob, Job
 from core.services.candidates import (
+    DECIMAL_FIELDS,
     find_by_linkedin,
     link_candidate_to_job,
     upsert_candidate,
@@ -742,9 +743,11 @@ def _check_score(valor) -> int | None:
     "Registrar candidato",
     "Cadastra um candidato encontrado (ou completa o cadastro de quem já está no banco, "
     "reconhecido pelo LinkedIn) e, com `vaga_id`, vincula à vaga com a nota e a "
-    "justificativa. Nunca duplica: o mesmo LinkedIn é sempre o mesmo candidato. Se ele já "
-    "estava na vaga, atualiza a nota e devolve a anterior. A etapa só é gravada em vínculo "
-    "novo — para mudar etapa depois, use atualizar_candidato_na_vaga.",
+    "justificativa. Nunca duplica: o mesmo LinkedIn é sempre o mesmo candidato. Se ele JÁ "
+    "está nesta vaga, a nota, a justificativa e a etapa de lá NÃO mudam — só o perfil é "
+    "atualizado; nesse caso mande apenas os campos do perfil que mudaram de forma "
+    "relevante (cargo, empresa, novas skills ou tecnologias), não o perfil inteiro de novo. "
+    "Para mudar nota ou etapa depois, use atualizar_candidato_na_vaga.",
     {
         **CANDIDATE_PROPERTIES,
         "vaga_id": {
@@ -752,7 +755,11 @@ def _check_score(valor) -> int | None:
             "description": "Vaga em que o candidato entra. Sem ela, "
             "o candidato só vai para o banco de talentos.",
         },
-        "nota": {**NOTA, "description": NOTA["description"] + " Obrigatória com vaga_id."},
+        "nota": {
+            **NOTA,
+            "description": NOTA["description"]
+            + " Obrigatória quando o candidato entra na vaga agora.",
+        },
         "justificativa": _texto(
             "Uma frase curta (até ~150 caracteres) com os principais pontos de aderência."
         ),
@@ -767,18 +774,23 @@ def _check_score(valor) -> int | None:
 def registrar_candidato(ctx: Context, args: dict) -> dict:
     job = _job(ctx, args["vaga_id"]) if args.get("vaga_id") else None
     nota = _check_score(args.get("nota"))
-    if job is not None and nota is None:
-        raise ToolError("Com vaga_id, mande a nota (0 a 100) da aderência à vaga.")
     if args.get("etapa") and args["etapa"] not in PIPELINE:
         raise ToolError(f"etapa inválida. Use uma destas: {_PIPELINE_TXT}.")
+
+    # Decide antes de gravar qualquer coisa se o candidato já está na vaga: é isso que diz
+    # se a nota é obrigatória, e um erro aqui não pode deixar o perfil meio atualizado.
+    existente = find_by_linkedin(visible_candidates(ctx.user), str(args.get("linkedin_url", "")))
+    ja_na_vaga = None
+    if job is not None and existente is not None:
+        ja_na_vaga = CandidateJob.objects.filter(job=job, candidate=existente).first()
+    if job is not None and ja_na_vaga is None and nota is None:
+        raise ToolError("Para colocar o candidato na vaga, mande a nota (0 a 100).")
 
     dados = {"linkedin_url": args.get("linkedin_url", "")}
     for arg, campo in CANDIDATE_FIELDS.items():
         if arg in args:
             valor = args[arg]
-            dados[campo] = (
-                valor if campo in ("experience_time", "average_tenure") else (_as_text(valor))
-            )
+            dados[campo] = valor if campo in DECIMAL_FIELDS else _as_text(valor)
     try:
         candidate, criado, mudaram = upsert_candidate(ctx.user, dados)
     except ValueError as exc:
@@ -791,24 +803,35 @@ def registrar_candidato(ctx: Context, args: dict) -> dict:
         "candidato_novo": criado,
         "campos_atualizados": [arg for arg, campo in CANDIDATE_FIELDS.items() if campo in mudaram],
     }
-    if job is not None:
-        ja_existia = CandidateJob.objects.filter(job=job, candidate=candidate).exists()
-        link, vinculo_novo, anterior = link_candidate_to_job(
-            job,
-            candidate,
-            score=nota,
-            justification=_as_text(args["justificativa"]) if "justificativa" in args else None,
-            pipeline_status=None if ja_existia else (args.get("etapa") or None),
-        )
+    if job is None:
+        return resposta
+
+    if ja_na_vaga is not None:
         resposta["vaga"] = {
             "numero_vaga": job.id,
-            "vinculo_novo": vinculo_novo,
-            "nota": link.adherence_score,
-            "nota_anterior": anterior,
-            "etapa": link.pipeline_status,
+            "vinculo_novo": False,
+            "nota": ja_na_vaga.adherence_score,
+            "etapa": ja_na_vaga.pipeline_status,
         }
-        if not vinculo_novo:
-            resposta["aviso"] = "O candidato já estava nesta vaga; a nota foi atualizada."
+        resposta["aviso"] = (
+            "O candidato já estava nesta vaga: nota, justificativa e etapa foram mantidas; "
+            "só o perfil foi atualizado."
+        )
+        return resposta
+
+    link, _, _ = link_candidate_to_job(
+        job,
+        candidate,
+        score=nota,
+        justification=_as_text(args["justificativa"]) if "justificativa" in args else None,
+        pipeline_status=args.get("etapa") or None,
+    )
+    resposta["vaga"] = {
+        "numero_vaga": job.id,
+        "vinculo_novo": True,
+        "nota": link.adherence_score,
+        "etapa": link.pipeline_status,
+    }
     return resposta
 
 
